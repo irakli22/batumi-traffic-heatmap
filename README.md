@@ -13,6 +13,7 @@ Interactive dark-mode traffic, weather correlation, and historical road-reconstr
 | `npm run dev` | Starts both the **Express backend** (`http://localhost:3001`) and **Vite frontend** (`http://localhost:5173`) |
 | `npm run seed` | Resets & seeds 7 days of demo Batumi traffic + weather data into `data/traffic.db` |
 | `npm run db:init-live` | Resets `data/traffic.db` to 21 clean corridors (0 mock rows) and runs an immediate live collection |
+| `npm run db:pull` | Downloads a safe snapshot of the real production `data/traffic.db` from the VPS (`2.29.162.178`) for local development |
 | `npm run collect` | Fetches a single live snapshot of Batumi weather (Open-Meteo) + Google Maps corridor speeds (skips duplicate same-hour calls unless `--force`) |
 | `npm run collect:watch` | Runs the live collector automatically 24/7 every hour on `:00` (`Asia/Tbilisi`) |
 | `npm run build` | Builds the production frontend bundle into `dist/` |
