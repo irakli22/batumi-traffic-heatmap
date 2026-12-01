@@ -174,16 +174,74 @@ function parseSeconds(durationStr?: string): number {
  * Batches up to 11 corridors per request (2 requests total for all 21 corridors = ~1,488 calls/month at 24/7 hourly,
  * staying well below Google's 5,000 free calls/month cap).
  */
-async function collectGoogleTraffic(corridors: CorridorRow[], timestamp: string, apiKey: string): Promise<void> {
+async function collectGoogleTraffic(
+  corridors: CorridorRow[],
+  timestamp: string,
+  apiKey: string,
+  force = false
+): Promise<void> {
+  const day = timestamp.slice(0, 10)
+  const month = timestamp.slice(0, 7)
+
+  // Skip if this hour slot is already fully populated (prevents duplicate API calls on service restarts)
+  if (!force) {
+    const existingForSlot = (
+      db.prepare('SELECT COUNT(DISTINCT corridor_id) AS count FROM traffic_logs WHERE timestamp = ?').get(timestamp) as {
+        count: number
+      }
+    ).count
+    if (existingForSlot >= corridors.length) {
+      console.log(
+        `[COLLECT] Google Traffic @ ${timestamp} -> Already logged (${existingForSlot}/${corridors.length} corridors), skipping duplicate API call.`
+      )
+      return
+    }
+  }
+
+  // Split corridors into batches of max 11 (22 points = 1 origin + 20 intermediates + 1 destination <= 25 max intermediates)
+  const BATCH_SIZE = 11
+  const plannedCalls = Math.ceil(corridors.length / BATCH_SIZE)
+
+  const maxDailyCalls = Number(process.env.MAX_DAILY_API_CALLS ?? 100)
+  const maxMonthlyCalls = Number(process.env.MAX_MONTHLY_API_CALLS ?? 4500)
+
+  const dailyUsed = (
+    db.prepare('SELECT COALESCE(SUM(calls_count), 0) AS total FROM api_usage_logs WHERE day = ?').get(day) as {
+      total: number
+    }
+  ).total
+  const monthlyUsed = (
+    db.prepare('SELECT COALESCE(SUM(calls_count), 0) AS total FROM api_usage_logs WHERE month = ?').get(month) as {
+      total: number
+    }
+  ).total
+
+  if (dailyUsed + plannedCalls > maxDailyCalls) {
+    console.warn(
+      `[COLLECT] SAFETY CAP REACHED (daily): ${dailyUsed}/${maxDailyCalls} calls used on ${day}. Skipping Google Routes API to prevent unexpected usage.`
+    )
+    return
+  }
+
+  if (monthlyUsed + plannedCalls > maxMonthlyCalls) {
+    console.warn(
+      `[COLLECT] SAFETY CAP REACHED (monthly): ${monthlyUsed}/${maxMonthlyCalls} calls used in ${month}. Skipping Google Routes API to protect free tier (5,000/month).`
+    )
+    return
+  }
+
   const deleteExistingSlotStmt = db.prepare('DELETE FROM traffic_logs WHERE corridor_id = ? AND timestamp = ?')
   const insertTrafficStmt = db.prepare(`
     INSERT INTO traffic_logs (corridor_id, timestamp, current_speed, free_flow_speed, confidence)
     VALUES (?, ?, ?, ?, ?)
   `)
+  const insertUsageStmt = db.prepare(`
+    INSERT INTO api_usage_logs (timestamp, month, day, calls_count)
+    VALUES (?, ?, ?, ?)
+  `)
 
-  // Split corridors into batches of max 11 (22 points = 1 origin + 20 intermediates + 1 destination <= 25 max intermediates)
-  const BATCH_SIZE = 11
   let successCount = 0
+  let callsMade = 0
 
   for (let offset = 0; offset < corridors.length; offset += BATCH_SIZE) {
     const batch = corridors.slice(offset, offset + BATCH_SIZE)
@@ -210,6 +268,9 @@ async function collectGoogleTraffic(corridors: CorridorRow[], timestamp: string,
     }
 
     try {
+      insertUsageStmt.run(new Date().toISOString(), month, day, 1)
+      callsMade++
+
       const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
         method: 'POST',
         headers: {
@@ -261,11 +322,11 @@ async function collectGoogleTraffic(corridors: CorridorRow[], timestamp: string,
   }
 
   console.log(
-    `[COLLECT] Google Traffic @ ${timestamp} -> Logged ${successCount}/${corridors.length} Batumi corridors (used ${Math.ceil(corridors.length / BATCH_SIZE)} API calls).`
+    `[COLLECT] Google Traffic @ ${timestamp} -> Logged ${successCount}/${corridors.length} Batumi corridors (used ${callsMade} API calls; month=${monthlyUsed + callsMade}/${maxMonthlyCalls}, day=${dailyUsed + callsMade}/${maxDailyCalls}).`
   )
 }
 
-export async function runCollectionCycle(): Promise<void> {
+export async function runCollectionCycle(force = false): Promise<void> {
   const { timestamp } = getRoundedTbilisiHourSlot()
   const corridors = ensureCorridorsLoaded()
 
@@ -285,7 +346,7 @@ export async function runCollectionCycle(): Promise<void> {
     return
   }
 
-  await collectGoogleTraffic(corridors, timestamp, googleKey)
+  await collectGoogleTraffic(corridors, timestamp, googleKey, force)
 }
 
 export function startScheduledCollector(): void {
@@ -316,13 +377,14 @@ export function startScheduledCollector(): void {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
   const isWatchMode = process.argv.includes('--watch')
   const isInitLive = process.argv.includes('--init-live')
+  const isForce = process.argv.includes('--force')
 
   if (isInitLive) {
     resetToCleanLiveDatabase()
-    runCollectionCycle()
+    runCollectionCycle(true)
   } else if (isWatchMode) {
     startScheduledCollector()
   } else {
-    runCollectionCycle()
+    runCollectionCycle(isForce)
   }
 }

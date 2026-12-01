@@ -36,7 +36,17 @@ export function initDatabase() {
       weather_code INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS api_usage_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL,
+      month TEXT NOT NULL,
+      day TEXT NOT NULL,
+      calls_count INTEGER NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_traffic_timestamp ON traffic_logs(timestamp);
     CREATE INDEX IF NOT EXISTS idx_traffic_corridor_ts ON traffic_logs(corridor_id, timestamp);
+    CREATE INDEX IF NOT EXISTS idx_api_usage_month ON api_usage_logs(month);
+    CREATE INDEX IF NOT EXISTS idx_api_usage_day ON api_usage_logs(day);
   `)
 }

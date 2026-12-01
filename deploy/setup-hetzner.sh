@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Safe side-by-side installer for Hetzner VPS (2.29.162.178)
-# Keeps existing sites (e.g. batumi-security on 2-29-162-178.sslip.io) 100% untouched!
-# Publishes Batumi Traffic Heatmap at: https://traffic.2-29-162-178.sslip.io
+# Keeps existing sites (batumi-security, sdm-portal) 100% untouched!
+# Publishes Batumi Traffic Heatmap at: https://batumi-traffic.duckdns.org
 #
-# Usage on server (inside /opt/batumi-traffic-heatmap):
+# Usage on server (inside /var/www/batumi-traffic-heatmap):
 #   GOOGLE_MAPS_API_KEY="AIza..." bash deploy/setup-hetzner.sh
 
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DOMAIN="${TRAFFIC_DOMAIN:-traffic.2-29-162-178.sslip.io}"
+DOMAIN="${TRAFFIC_DOMAIN:-batumi-traffic.duckdns.org}"
 cd "$APP_DIR"
 
 echo "==> [1/5] Checking Node.js 22+ (required for native node:sqlite)..."
@@ -29,10 +29,14 @@ GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-your_google_maps_api_key_here}
 PORT=3001
 AUTO_SEED=false
 ENABLE_COLLECTOR=true
+MAX_DAILY_API_CALLS=100
+MAX_MONTHLY_API_CALLS=4500
 EOF
+  chmod 600 .env
   echo "Created .env."
 elif [ -n "${GOOGLE_MAPS_API_KEY:-}" ]; then
   sed -i "s|^GOOGLE_MAPS_API_KEY=.*|GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}|" .env
+  chmod 600 .env
 fi
 
 # Initialize clean database with 21 corridors if traffic.db doesn't exist yet

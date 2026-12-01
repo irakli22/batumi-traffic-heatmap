@@ -68,6 +68,27 @@ app.get('/api/health', (_req, res) => {
   const trafficCount = (db.prepare('SELECT COUNT(*) AS count FROM traffic_logs').get() as { count: number }).count
   const weatherCount = (db.prepare('SELECT COUNT(*) AS count FROM weather_logs').get() as { count: number }).count
 
+  const tbilisiParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tbilisi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date())
+  const getPart = (type: string) => tbilisiParts.find((p) => p.type === type)?.value ?? '00'
+  const currentDay = `${getPart('year')}-${getPart('month')}-${getPart('day')}`
+  const currentMonth = currentDay.slice(0, 7)
+
+  const apiCallsToday = (
+    db.prepare('SELECT COALESCE(SUM(calls_count), 0) AS total FROM api_usage_logs WHERE day = ?').get(currentDay) as {
+      total: number
+    }
+  ).total
+  const apiCallsThisMonth = (
+    db.prepare('SELECT COALESCE(SUM(calls_count), 0) AS total FROM api_usage_logs WHERE month = ?').get(currentMonth) as {
+      total: number
+    }
+  ).total
+
   res.json({
     status: 'ok',
     message: 'Batumi Traffic API is running',
@@ -76,6 +97,10 @@ app.get('/api/health', (_req, res) => {
     trafficLogsCount: trafficCount,
     weatherLogsCount: weatherCount,
     collectorEnabled: (process.env.ENABLE_COLLECTOR ?? 'false').toLowerCase() === 'true',
+    apiCallsToday,
+    apiCallsThisMonth,
+    maxDailyApiCalls: Number(process.env.MAX_DAILY_API_CALLS ?? 100),
+    maxMonthlyApiCalls: Number(process.env.MAX_MONTHLY_API_CALLS ?? 4500),
     timestamp: new Date().toISOString(),
   })
 })
