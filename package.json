@@ -9,6 +9,7 @@
     "dev:server": "tsx watch server/index.ts",
     "seed": "tsx server/seed.ts",
     "db:init-live": "tsx server/collect.ts --init-live",
+    "db:sync": "tsx server/sync-remote.ts",
     "db:pull": "tsx server/pull-db.ts",
     "collect": "tsx server/collect.ts",
     "collect:watch": "tsx server/collect.ts --watch",

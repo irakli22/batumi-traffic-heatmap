@@ -84,15 +84,43 @@ function handleSelectAndFocusCorridor(id: string) {
   })
 }
 
-function handleJumpToPreset(preset: 'dry-rush' | 'rainy-rush') {
+function jumpToHour(targetTime: string) {
+  const weather = dayData.value?.weather ?? []
+  if (weather.length === 0) return
+  const exactIdx = weather.findIndex((w) => w.timestamp.slice(11, 16) === targetTime)
+  if (exactIdx !== -1) {
+    selectedSlotIndex.value = exactIdx
+    return
+  }
+  const targetHour = Number(targetTime.slice(0, 2))
+  let bestIdx = 0
+  let bestDiff = Infinity
+  weather.forEach((w, idx) => {
+    const h = Number(w.timestamp.slice(11, 13))
+    const diff = Math.abs(h - targetHour)
+    if (diff < bestDiff) {
+      bestDiff = diff
+      bestIdx = idx
+    }
+  })
+  selectedSlotIndex.value = bestIdx
+}
+
+async function handleJumpToPreset(preset: 'dry-rush' | 'rainy-rush') {
   if (preset === 'dry-rush') {
     const dryDay = dates.value.find((d) => d.max_rain_mm === 0)
-    selectedDate.value = dryDay ? dryDay.date : '2026-11-28'
-    selectedSlotIndex.value = 36 // 18:00
+    if (dryDay && dryDay.date !== selectedDate.value) {
+      selectedDate.value = dryDay.date
+      await fetchDayData(dryDay.date)
+    }
+    jumpToHour('18:00')
   } else {
-    const rainyDay = dates.value.find((d) => d.max_rain_mm >= 2.0)
-    selectedDate.value = rainyDay ? rainyDay.date : '2026-11-29'
-    selectedSlotIndex.value = 36 // 18:00
+    const rainyDay = dates.value.find((d) => d.max_rain_mm >= 2.0) ?? dates.value.find((d) => d.max_rain_mm > 0)
+    if (rainyDay && rainyDay.date !== selectedDate.value) {
+      selectedDate.value = rainyDay.date
+      await fetchDayData(rainyDay.date)
+    }
+    jumpToHour('18:00')
   }
   showComparisonModal.value = false
 }
@@ -298,6 +326,7 @@ onMounted(() => {
       v-model:selected-date="selectedDate"
       v-model:slot-index="selectedSlotIndex"
       :total-slots="totalSlots"
+      :weather-slots="dayData?.weather ?? []"
       :time-label="currentTimeLabel"
       :current-weather="currentWeather"
       :city-avg-ratio="cityAvgRatio"

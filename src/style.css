@@ -14,7 +14,7 @@
 
 /* Smooth color and opacity transition on map corridor SVG polylines during 24h playback */
 path.corridor-polyline {
-  transition: stroke 450ms ease-in-out, stroke-opacity 450ms ease-in-out, stroke-width 200ms ease-out;
+  transition: stroke 750ms ease-in-out, stroke-opacity 750ms ease-in-out, stroke-width 200ms ease-out;
 }
 
 .leaflet-popup-content-wrapper {
