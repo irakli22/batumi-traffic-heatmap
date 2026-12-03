@@ -6,7 +6,6 @@ const props = defineProps<{
   corridors: CorridorSnapshot[]
   selectedCorridorId: string | null
   timeLabel: string
-  baselineLabel: string
 }>()
 
 const emit = defineEmits<{
@@ -40,7 +39,7 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
             </h2>
           </div>
           <p class="text-[11px] text-slate-400 mt-0.5">
-            Vs. <span class="text-emerald-300 font-medium">{{ baselineLabel }}</span> at
+            Ranked by drop vs. Observed Max at
             <span class="font-mono text-slate-200">{{ timeLabel }}</span>
           </p>
         </div>

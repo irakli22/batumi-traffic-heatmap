@@ -1,35 +1,3 @@
-export type BaselineMode = 'observed_max' | 'google_static' | 'road_limit'
-
-export const BASELINE_MODE_OPTIONS: Array<{
-  id: BaselineMode
-  shortLabel: string
-  label: string
-  baselineColumnTitle: string
-  description: string
-}> = [
-  {
-    id: 'observed_max',
-    shortLabel: 'Observed Max',
-    label: 'Observed Max (Historical Top Speed)',
-    baselineColumnTitle: 'Observed Max',
-    description: 'Fastest real speed recorded on each street (typically empty night hours)',
-  },
-  {
-    id: 'google_static',
-    shortLabel: 'Google Baseline',
-    label: 'Google Static Baseline',
-    baselineColumnTitle: 'Google Free-Flow',
-    description: "Google's end-to-end static travel speed including traffic lights & intersections",
-  },
-  {
-    id: 'road_limit',
-    shortLabel: 'Road Speed Limit',
-    label: 'Road Speed Limit (40–65 km/h)',
-    baselineColumnTitle: 'Speed Limit',
-    description: 'Posted / nominal open-road speed limit per corridor from corridors.json',
-  },
-]
-
 export interface Corridor {
   id: string
   name: string
@@ -37,8 +5,6 @@ export interface Corridor {
   lon: number
   coordinates: [number, number][]
   observedMaxSpeed?: number
-  googleFreeFlowSpeed?: number
-  configuredMaxSpeed?: number
 }
 
 export interface TrafficLog {
@@ -76,7 +42,6 @@ export interface CorridorSnapshot {
   coordinates: [number, number][]
   currentSpeed: number
   freeFlowSpeed: number
-  baselineLabel: string
   ratio: number
   delayPercent: number
   color: string
@@ -189,26 +154,7 @@ export interface PeriodComparisonResponse {
   corridors: PeriodComparisonCorridorRow[]
 }
 
-export function resolveCorridorBaseline(
-  corridor: Corridor,
-  mode: BaselineMode,
-  slotLogFreeFlow?: number | null
-): number {
-  if (mode === 'observed_max') {
-    return corridor.observedMaxSpeed ?? slotLogFreeFlow ?? corridor.configuredMaxSpeed ?? 45
-  }
-  if (mode === 'road_limit') {
-    return corridor.configuredMaxSpeed ?? corridor.observedMaxSpeed ?? slotLogFreeFlow ?? 45
-  }
-  // google_static: prefer corridor's clean googleFreeFlowSpeed or the slot's raw free_flow_speed (unclamping legacy 10.0 floor when currentSpeed < 9.5)
-  if (slotLogFreeFlow != null && slotLogFreeFlow > 0) {
-    if (slotLogFreeFlow === 10 && corridor.googleFreeFlowSpeed && corridor.googleFreeFlowSpeed < 10) {
-      return corridor.googleFreeFlowSpeed
-    }
-    return slotLogFreeFlow
-  }
-  return corridor.googleFreeFlowSpeed ?? corridor.observedMaxSpeed ?? 45
-}
+export const MIN_GREEN_SPEED_KMH = 18
 
 export function getCongestionStyle(currentSpeed: number, freeFlowSpeed: number): {
   ratio: number
@@ -220,13 +166,14 @@ export function getCongestionStyle(currentSpeed: number, freeFlowSpeed: number):
   const ratio = Math.min(1, Math.max(0, rawRatio))
   const delayPercent = Math.max(0, Math.round((1 - ratio) * 100))
 
-  if (ratio >= 0.75) {
+  // < 18 km/h floor: slow crawls under 18 km/h can never be marked Green ("Free flow")
+  if (ratio >= 0.75 && currentSpeed >= MIN_GREEN_SPEED_KMH) {
     return { ratio, delayPercent, color: '#22c55e', levelLabel: 'Free flow' }
   }
-  if (ratio >= 0.50) {
+  if (ratio >= 0.50 && currentSpeed >= 10) {
     return { ratio, delayPercent, color: '#eab308', levelLabel: 'Moderate' }
   }
-  if (ratio >= 0.30) {
+  if (ratio >= 0.30 && currentSpeed >= 6) {
     return { ratio, delayPercent, color: '#f97316', levelLabel: 'Heavy' }
   }
   return { ratio, delayPercent, color: '#ef4444', levelLabel: 'Gridlock' }

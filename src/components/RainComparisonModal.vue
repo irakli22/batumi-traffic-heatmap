@@ -5,7 +5,6 @@ import type { CorridorComparison } from '../types'
 const props = defineProps<{
   open: boolean
   items: CorridorComparison[]
-  baselineLabel: string
 }>()
 
 const emit = defineEmits<{
@@ -117,7 +116,7 @@ const worstRainCorridor = computed(() => {
             <div class="flex items-center gap-2">
               <span class="text-sm font-semibold text-white">{{ row.corridor_name }}</span>
               <span class="text-[11px] text-slate-400 font-mono">
-                ({{ baselineLabel }}: {{ row.free_flow_speed }} km/h)
+                (Observed Max: {{ row.free_flow_speed }} km/h)
               </span>
             </div>
 

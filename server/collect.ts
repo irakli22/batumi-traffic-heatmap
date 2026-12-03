@@ -308,9 +308,9 @@ async function collectGoogleTraffic(
         const rawCurrentSpeed = (distMeters / durationSec) * 3.6
         const rawFreeFlowSpeed = staticSec > 0 ? (distMeters / staticSec) * 3.6 : rawCurrentSpeed
 
-        // Keep Google's true staticDuration speed without an artificial 10 km/h floor so congestion ratio equals exact staticDuration / duration
-        const freeFlowSpeed = Number(Math.max(3, rawFreeFlowSpeed, rawCurrentSpeed).toFixed(1))
-        const currentSpeed = Number(Math.max(2, Math.min(freeFlowSpeed, rawCurrentSpeed)).toFixed(1))
+        // Store Google's pure staticDuration speed cleanly and keep raw live currentSpeed un-capped
+        const freeFlowSpeed = Number(Math.max(3, rawFreeFlowSpeed).toFixed(1))
+        const currentSpeed = Number(Math.max(2, rawCurrentSpeed).toFixed(1))
 
         deleteExistingSlotStmt.run(corridor.id, timestamp)
         insertTrafficStmt.run(corridor.id, timestamp, currentSpeed, freeFlowSpeed, 0.96)
