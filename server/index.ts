@@ -46,6 +46,73 @@ if (existingCorridors === 0) {
   }
 }
 
+type BaselineMode = 'observed_max' | 'google_static' | 'road_limit'
+
+function parseBaselineMode(raw: unknown): BaselineMode {
+  if (raw === 'google_static' || raw === 'road_limit' || raw === 'observed_max') {
+    return raw
+  }
+  return 'observed_max'
+}
+
+const corridorsConfigPath = path.resolve(__dirname, '../data/corridors.json')
+const configuredMaxSpeedMap = new Map<string, number>()
+try {
+  const rawConfig = JSON.parse(fs.readFileSync(corridorsConfigPath, 'utf-8')) as Array<{
+    id: string
+    freeFlowSpeed?: number
+  }>
+  for (const item of rawConfig) {
+    if (typeof item.freeFlowSpeed === 'number' && item.freeFlowSpeed > 0) {
+      configuredMaxSpeedMap.set(item.id, item.freeFlowSpeed)
+    }
+  }
+} catch {
+  // Ignore if missing
+}
+
+interface CorridorBaselineStats {
+  observedMaxSpeed: number
+  googleFreeFlowSpeed: number
+  configuredMaxSpeed: number
+}
+
+function getCorridorBaselinesMap(): Map<string, CorridorBaselineStats> {
+  const rows = db.prepare(`
+    SELECT
+      c.id,
+      ROUND(MAX(t.current_speed), 1) AS observed_max,
+      ROUND(AVG(CASE WHEN t.free_flow_speed = 10.0 AND t.current_speed < 9.5 THEN t.current_speed ELSE t.free_flow_speed END), 1) AS avg_google_ff
+    FROM corridors c
+    LEFT JOIN traffic_logs t ON t.corridor_id = c.id
+    GROUP BY c.id
+  `).all() as Array<{
+    id: string
+    observed_max: number | null
+    avg_google_ff: number | null
+  }>
+
+  const result = new Map<string, CorridorBaselineStats>()
+  for (const r of rows) {
+    const configured = configuredMaxSpeedMap.get(r.id) ?? 45
+    const googleFf = r.avg_google_ff ?? configured
+    const observedMax = r.observed_max ?? googleFf
+    result.set(r.id, {
+      observedMaxSpeed: observedMax,
+      googleFreeFlowSpeed: googleFf,
+      configuredMaxSpeed: configured,
+    })
+  }
+  return result
+}
+
+function resolveBaselineForCorridor(stats: CorridorBaselineStats | undefined, mode: BaselineMode, fallback: number | null): number | null {
+  if (!stats) return fallback
+  if (mode === 'observed_max') return stats.observedMaxSpeed
+  if (mode === 'road_limit') return stats.configuredMaxSpeed
+  return stats.googleFreeFlowSpeed
+}
+
 function calcDelayPct(speed: number | null, freeFlow: number | null): number | null {
   if (speed == null || freeFlow == null || freeFlow <= 0) return null
   return Math.max(0, Number(((1 - speed / freeFlow) * 100).toFixed(1)))
@@ -105,7 +172,7 @@ app.get('/api/health', (_req, res) => {
   })
 })
 
-// 2. Get all Batumi corridors with parsed coordinates
+// 2. Get all Batumi corridors with parsed coordinates and baseline speeds
 app.get('/api/corridors', (_req, res) => {
   const rows = db.prepare('SELECT id, name, lat, lon, geometry_json FROM corridors ORDER BY name ASC').all() as Array<{
     id: string
@@ -115,13 +182,22 @@ app.get('/api/corridors', (_req, res) => {
     geometry_json: string
   }>
 
-  const corridors = rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    lat: r.lat,
-    lon: r.lon,
-    coordinates: JSON.parse(r.geometry_json) as [number, number][],
-  }))
+  const baselines = getCorridorBaselinesMap()
+
+  const corridors = rows.map((r) => {
+    const stats = baselines.get(r.id)
+    const configured = configuredMaxSpeedMap.get(r.id) ?? 45
+    return {
+      id: r.id,
+      name: r.name,
+      lat: r.lat,
+      lon: r.lon,
+      coordinates: JSON.parse(r.geometry_json) as [number, number][],
+      observedMaxSpeed: stats?.observedMaxSpeed ?? configured,
+      googleFreeFlowSpeed: stats?.googleFreeFlowSpeed ?? configured,
+      configuredMaxSpeed: stats?.configuredMaxSpeed ?? configured,
+    }
+  })
 
   res.json(corridors)
 })
@@ -188,7 +264,10 @@ app.get('/api/day', (req, res) => {
 })
 
 // 5. Dry vs. Rainy Day Rush-Hour Comparison (08:00-10:00 and 17:00-19:30)
-app.get('/api/comparison', (_req, res) => {
+app.get('/api/comparison', (req, res) => {
+  const baselineMode = parseBaselineMode(req.query.baselineMode)
+  const baselines = getCorridorBaselinesMap()
+
   const rows = db.prepare(`
     SELECT
       c.id AS corridor_id,
@@ -214,12 +293,14 @@ app.get('/api/comparison', (_req, res) => {
   }>
 
   const formatted = rows.map((r) => {
+    const resolvedBaseline = resolveBaselineForCorridor(baselines.get(r.corridor_id), baselineMode, r.free_flow_speed) ?? r.free_flow_speed
     const dropPercent =
       r.dry_avg_speed && r.rainy_avg_speed
         ? Number((((r.dry_avg_speed - r.rainy_avg_speed) / r.dry_avg_speed) * 100).toFixed(1))
         : 0
     return {
       ...r,
+      free_flow_speed: resolvedBaseline,
       rain_drop_percent: dropPercent,
     }
   })
@@ -235,6 +316,20 @@ app.get('/api/analytics/history', (req, res) => {
   const corridorId = typeof req.query.corridorId === 'string' && req.query.corridorId !== 'all' ? req.query.corridorId : null
   const fromDate = typeof req.query.from === 'string' && req.query.from ? req.query.from : null
   const toDate = typeof req.query.to === 'string' && req.query.to ? req.query.to : null
+  const baselineMode = parseBaselineMode(req.query.baselineMode)
+  const baselines = getCorridorBaselinesMap()
+
+  // Compute aggregate baseline for the selected corridor or citywide average
+  const cityOrCorridorBaseline = (() => {
+    if (corridorId) {
+      return resolveBaselineForCorridor(baselines.get(corridorId), baselineMode, null)
+    }
+    const vals = Array.from(baselines.values())
+      .map((s) => resolveBaselineForCorridor(s, baselineMode, null))
+      .filter((v): v is number => v != null && v > 0)
+    if (vals.length === 0) return null
+    return Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1))
+  })()
 
   const metaRow = db.prepare(`
     SELECT
@@ -303,12 +398,16 @@ app.get('/api/analytics/history', (req, res) => {
     ORDER BY period ASC
   `).all(...params) as unknown as RawBucketRow[]
 
-  const series = seriesRows.map((r) => ({
-    ...r,
-    daytime_delay_pct: calcDelayPct(r.daytime_avg_speed, r.free_flow_speed),
-    peak_delay_pct: calcDelayPct(r.peak_avg_speed, r.free_flow_speed),
-    night_delay_pct: calcDelayPct(r.night_avg_speed, r.free_flow_speed),
-  }))
+  const series = seriesRows.map((r) => {
+    const ff = baselineMode === 'google_static' ? (r.free_flow_speed ?? cityOrCorridorBaseline) : (cityOrCorridorBaseline ?? r.free_flow_speed)
+    return {
+      ...r,
+      free_flow_speed: ff,
+      daytime_delay_pct: calcDelayPct(r.daytime_avg_speed, ff),
+      peak_delay_pct: calcDelayPct(r.peak_avg_speed, ff),
+      night_delay_pct: calcDelayPct(r.night_avg_speed, ff),
+    }
+  })
 
   // Per-corridor breakdown for the selected date range
   const dateConditions: string[] = []
@@ -352,12 +451,21 @@ app.get('/api/analytics/history', (req, res) => {
     ORDER BY (AVG(CASE WHEN ${DAYTIME_EXPR} THEN t.current_speed END) / NULLIF(AVG(t.free_flow_speed), 0)) ASC
   `).all(...dateParams) as unknown as RawCorridorStats[]
 
-  const byCorridor = corridorRows.map((r) => ({
-    ...r,
-    daytime_delay_pct: calcDelayPct(r.daytime_avg_speed, r.free_flow_speed),
-    peak_delay_pct: calcDelayPct(r.peak_avg_speed, r.free_flow_speed),
-    night_delay_pct: calcDelayPct(r.night_avg_speed, r.free_flow_speed),
-  }))
+  const byCorridor = corridorRows.map((r) => {
+    const ff = resolveBaselineForCorridor(baselines.get(r.corridor_id), baselineMode, r.free_flow_speed)
+    return {
+      ...r,
+      free_flow_speed: ff,
+      daytime_delay_pct: calcDelayPct(r.daytime_avg_speed, ff),
+      peak_delay_pct: calcDelayPct(r.peak_avg_speed, ff),
+      night_delay_pct: calcDelayPct(r.night_avg_speed, ff),
+    }
+  })
+  byCorridor.sort((a, b) => {
+    const ratioA = a.daytime_avg_speed != null && a.free_flow_speed ? a.daytime_avg_speed / a.free_flow_speed : 999
+    const ratioB = b.daytime_avg_speed != null && b.free_flow_speed ? b.daytime_avg_speed / b.free_flow_speed : 999
+    return ratioA - ratioB
+  })
 
   res.json({
     granularity,
@@ -376,6 +484,8 @@ app.get('/api/analytics/compare-periods', (req, res) => {
   const periodBTo = typeof req.query.periodBTo === 'string' ? req.query.periodBTo : ''
   const corridorId = typeof req.query.corridorId === 'string' && req.query.corridorId !== 'all' ? req.query.corridorId : null
   const excludeRain = req.query.excludeRain === 'true'
+  const baselineMode = parseBaselineMode(req.query.baselineMode)
+  const baselines = getCorridorBaselinesMap()
 
   if (!periodAFrom || !periodATo || !periodBFrom || !periodBTo) {
     res.status(400).json({ error: 'periodAFrom, periodATo, periodBFrom, and periodBTo are required' })
@@ -437,7 +547,8 @@ app.get('/api/analytics/compare-periods', (req, res) => {
   const corridorsComparison = allCorridors.map((c) => {
     const a = mapA.get(c.id)
     const b = mapB.get(c.id)
-    const freeFlow = b?.free_flow_speed ?? a?.free_flow_speed ?? null
+    const rawFreeFlow = b?.free_flow_speed ?? a?.free_flow_speed ?? null
+    const freeFlow = resolveBaselineForCorridor(baselines.get(c.id), baselineMode, rawFreeFlow)
 
     const daytimeA = a?.daytime_avg_speed ?? null
     const daytimeB = b?.daytime_avg_speed ?? null

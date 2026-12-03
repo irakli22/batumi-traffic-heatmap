@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import type {
-  Corridor,
-  Granularity,
-  AnalyticsHistoryResponse,
-  PeriodComparisonResponse,
+import {
+  type BaselineMode,
+  type Corridor,
+  type Granularity,
+  type AnalyticsHistoryResponse,
+  type PeriodComparisonResponse,
+  BASELINE_MODE_OPTIONS,
 } from '../types'
 
 const props = defineProps<{
   corridors: Corridor[]
+  baselineMode: BaselineMode
 }>()
 
 const emit = defineEmits<{
   (e: 'backToMap'): void
   (e: 'focusCorridorOnMap', corridorId: string): void
+  (e: 'update:baselineMode', mode: BaselineMode): void
 }>()
+
+const activeBaselineOption = computed(
+  () => BASELINE_MODE_OPTIONS.find((o) => o.id === props.baselineMode) ?? BASELINE_MODE_OPTIONS[0]!
+)
 
 const activeTab = ref<'explorer' | 'reconstruction'>('explorer')
 
@@ -45,6 +53,7 @@ async function fetchHistory() {
     const params = new URLSearchParams({
       granularity: granularity.value,
       corridorId: selectedCorridorId.value,
+      baselineMode: props.baselineMode,
     })
     if (fromDate.value) params.set('from', fromDate.value)
     if (toDate.value) params.set('to', toDate.value)
@@ -95,6 +104,7 @@ async function fetchComparison() {
       periodBTo: periodBTo.value,
       corridorId: compCorridorId.value,
       excludeRain: String(excludeRain.value),
+      baselineMode: props.baselineMode,
     })
     const res = await fetch(`/api/analytics/compare-periods?${params.toString()}`)
     if (!res.ok) throw new Error('Failed to compare periods')
@@ -333,11 +343,11 @@ function triggerCsvDownload(filename: string, content: string) {
   URL.revokeObjectURL(url)
 }
 
-watch([granularity, selectedCorridorId, fromDate, toDate], () => {
+watch([granularity, selectedCorridorId, fromDate, toDate, () => props.baselineMode], () => {
   fetchHistory()
 })
 
-watch([compCorridorId, periodAFrom, periodATo, periodBFrom, periodBTo, excludeRain], () => {
+watch([compCorridorId, periodAFrom, periodATo, periodBFrom, periodBTo, excludeRain, () => props.baselineMode], () => {
   if (activeTab.value === 'reconstruction') {
     fetchComparison()
   }
@@ -380,32 +390,52 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Mode Switcher -->
-        <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
-          <button
-            type="button"
-            @click="activeTab = 'explorer'"
-            :class="[
-              'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
-              activeTab === 'explorer'
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                : 'text-slate-400 hover:text-white',
-            ]"
-          >
-            📅 Daily / Monthly / Yearly Data
-          </button>
-          <button
-            type="button"
-            @click="activeTab = 'reconstruction'"
-            :class="[
-              'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
-              activeTab === 'reconstruction'
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                : 'text-slate-400 hover:text-white',
-            ]"
-          >
-            🚧 Before vs. After Reconstruction
-          </button>
+        <!-- Mode & Baseline Switchers -->
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
+            <button
+              v-for="opt in BASELINE_MODE_OPTIONS"
+              :key="opt.id"
+              type="button"
+              :title="opt.description"
+              @click="emit('update:baselineMode', opt.id)"
+              :class="[
+                'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer',
+                props.baselineMode === opt.id
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-white border border-transparent',
+              ]"
+            >
+              {{ opt.shortLabel }}
+            </button>
+          </div>
+
+          <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
+            <button
+              type="button"
+              @click="activeTab = 'explorer'"
+              :class="[
+                'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
+                activeTab === 'explorer'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-white',
+              ]"
+            >
+              📅 Daily / Monthly / Yearly Data
+            </button>
+            <button
+              type="button"
+              @click="activeTab = 'reconstruction'"
+              :class="[
+                'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
+                activeTab === 'reconstruction'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'text-slate-400 hover:text-white',
+              ]"
+            >
+              🚧 Before vs. After Reconstruction
+            </button>
+          </div>
         </div>
       </div>
     </header>
@@ -529,7 +559,7 @@ onMounted(() => {
               <span class="text-emerald-300 font-mono font-semibold">
                 -{{ explorerSummary.daytimeDelay ?? 0 }}%
               </span>
-              vs {{ explorerSummary.freeFlow ?? '—' }} km/h free-flow
+              vs {{ explorerSummary.freeFlow ?? '—' }} km/h ({{ activeBaselineOption.shortLabel }})
             </div>
           </div>
 
@@ -735,7 +765,7 @@ onMounted(() => {
               <thead class="bg-slate-950/70 text-slate-400 uppercase text-[11px]">
                 <tr>
                   <th class="px-4 py-3">Corridor</th>
-                  <th class="px-4 py-3">Free-Flow</th>
+                  <th class="px-4 py-3">{{ activeBaselineOption.baselineColumnTitle }}</th>
                   <th class="px-4 py-3">☀️ Daytime Avg</th>
                   <th class="px-4 py-3">🚦 Peak Avg</th>
                   <th class="px-4 py-3">🔥 Worst Peak</th>

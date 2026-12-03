@@ -32,8 +32,8 @@ function buildPopupHtml(c: CorridorSnapshot): string {
           <div style="font-size:15px; font-weight:700; color:#f8fafc;">${c.currentSpeed.toFixed(1)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">km/h</span></div>
         </div>
         <div>
-          <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Free-Flow</div>
-          <div style="font-size:15px; font-weight:700; color:#cbd5e1;">${c.freeFlowSpeed.toFixed(0)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">km/h</span></div>
+          <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">${c.baselineLabel}</div>
+          <div style="font-size:15px; font-weight:700; color:#cbd5e1;">${c.freeFlowSpeed.toFixed(1)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">km/h</span></div>
         </div>
       </div>
       <div style="margin-top:8px; display:flex; justify-content:space-between; font-size:12px; color:#cbd5e1;">

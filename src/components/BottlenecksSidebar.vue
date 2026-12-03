@@ -6,6 +6,7 @@ const props = defineProps<{
   corridors: CorridorSnapshot[]
   selectedCorridorId: string | null
   timeLabel: string
+  baselineLabel: string
 }>()
 
 const emit = defineEmits<{
@@ -39,7 +40,8 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
             </h2>
           </div>
           <p class="text-[11px] text-slate-400 mt-0.5">
-            Ranked by speed drop at <span class="font-mono text-slate-200">{{ timeLabel }}</span>
+            Vs. <span class="text-emerald-300 font-medium">{{ baselineLabel }}</span> at
+            <span class="font-mono text-slate-200">{{ timeLabel }}</span>
           </p>
         </div>
 
@@ -108,7 +110,7 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
           <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
             <span>
               <strong class="text-slate-200 font-mono">{{ item.currentSpeed.toFixed(1) }}</strong>
-              / {{ item.freeFlowSpeed }} km/h
+              / {{ Number(item.freeFlowSpeed.toFixed(1)) }} km/h
             </span>
             <span class="text-[10px] uppercase tracking-wide" :style="{ color: item.color }">
               {{ item.levelLabel }}

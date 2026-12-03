@@ -6,13 +6,16 @@ import BottlenecksSidebar from './components/BottlenecksSidebar.vue'
 import RainComparisonModal from './components/RainComparisonModal.vue'
 import AnalyticsPage from './components/AnalyticsPage.vue'
 import {
+  type BaselineMode,
   type Corridor,
   type DaySummary,
   type DayDataResponse,
   type CorridorSnapshot,
   type CorridorComparison,
   type WeatherLog,
+  BASELINE_MODE_OPTIONS,
   getCongestionStyle,
+  resolveCorridorBaseline,
 } from './types'
 
 const mapRef = ref<InstanceType<typeof TrafficMap> | null>(null)
@@ -28,6 +31,17 @@ const comparisonItems = ref<CorridorComparison[]>([])
 const showComparisonModal = ref<boolean>(false)
 const presentationMode = ref<boolean>(false)
 const activeView = ref<'map' | 'analytics'>('map')
+
+const savedMode = typeof window !== 'undefined' ? window.localStorage.getItem('batumi_baseline_mode') : null
+const baselineMode = ref<BaselineMode>(
+  savedMode === 'google_static' || savedMode === 'road_limit' || savedMode === 'observed_max'
+    ? savedMode
+    : 'observed_max'
+)
+
+const activeBaselineOption = computed(
+  () => BASELINE_MODE_OPTIONS.find((o) => o.id === baselineMode.value) ?? BASELINE_MODE_OPTIONS[0]!
+)
 
 const loading = ref<boolean>(true)
 const error = ref<string | null>(null)
@@ -55,16 +69,20 @@ const corridorSnapshots = computed<CorridorSnapshot[]>(() => {
       .map((t) => [t.corridor_id, t])
   )
 
+  const colTitle = activeBaselineOption.value.baselineColumnTitle
+
   return corridors.value.map((c) => {
     const log = trafficAtTime.get(c.id)
-    const currentSpeed = log ? log.current_speed : 45
-    const freeFlowSpeed = log ? log.free_flow_speed : 50
+    const fallbackBase = resolveCorridorBaseline(c, baselineMode.value, null)
+    const currentSpeed = log ? log.current_speed : Number((fallbackBase * 0.9).toFixed(1))
+    const freeFlowSpeed = resolveCorridorBaseline(c, baselineMode.value, log?.free_flow_speed)
     const style = getCongestionStyle(currentSpeed, freeFlowSpeed)
 
     return {
       ...c,
       currentSpeed,
       freeFlowSpeed,
+      baselineLabel: colTitle,
       ...style,
     }
   })
@@ -145,6 +163,17 @@ async function fetchDayData(date: string) {
   }
 }
 
+async function fetchComparisonData() {
+  try {
+    const res = await fetch(`/api/comparison?baselineMode=${encodeURIComponent(baselineMode.value)}`)
+    if (res.ok) {
+      comparisonItems.value = await res.json()
+    }
+  } catch {
+    // Ignore optional comparison fetch error
+  }
+}
+
 async function loadInitialData() {
   loading.value = true
   error.value = null
@@ -152,7 +181,7 @@ async function loadInitialData() {
     const [corridorsRes, datesRes, comparisonRes] = await Promise.all([
       fetch('/api/corridors'),
       fetch('/api/dates'),
-      fetch('/api/comparison'),
+      fetch(`/api/comparison?baselineMode=${encodeURIComponent(baselineMode.value)}`),
     ])
 
     if (!corridorsRes.ok || !datesRes.ok) {
@@ -187,6 +216,13 @@ watch(selectedDate, (newDate) => {
   }
 })
 
+watch(baselineMode, (newMode) => {
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem('batumi_baseline_mode', newMode)
+  }
+  fetchComparisonData()
+})
+
 onMounted(() => {
   loadInitialData()
 })
@@ -196,6 +232,7 @@ onMounted(() => {
   <AnalyticsPage
     v-if="activeView === 'analytics'"
     :corridors="corridors"
+    v-model:baseline-mode="baselineMode"
     @back-to-map="activeView = 'map'"
     @focus-corridor-on-map="handleSelectAndFocusCorridor"
   />
@@ -258,27 +295,58 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Congestion Ratio Legend -->
+      <!-- Congestion Ratio Legend + Easy Baseline Switcher -->
       <div class="bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-4 py-3 shadow-xl">
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          Congestion Ratio (Current / Free-Flow)
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Baseline Speed Mode
+          </div>
         </div>
-        <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#22c55e]"></span>
-            <span class="text-slate-200">Free flow <span class="text-slate-400">(&ge;75%)</span></span>
+
+        <!-- 3-Way Segmented Switcher -->
+        <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950/90 border border-slate-800 mb-2">
+          <button
+            v-for="opt in BASELINE_MODE_OPTIONS"
+            :key="opt.id"
+            type="button"
+            @click="baselineMode = opt.id"
+            :title="opt.description"
+            class="px-2 py-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer text-center leading-tight"
+            :class="
+              baselineMode === opt.id
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            "
+          >
+            {{ opt.shortLabel }}
+          </button>
+        </div>
+
+        <p class="text-[10px] text-slate-400 mb-2.5 leading-snug">
+          {{ activeBaselineOption.description }}
+        </p>
+
+        <div class="pt-2 border-t border-slate-800/80">
+          <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+            Flow Color (Current / {{ activeBaselineOption.shortLabel }})
           </div>
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#eab308]"></span>
-            <span class="text-slate-200">Moderate <span class="text-slate-400">(50-74%)</span></span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#f97316]"></span>
-            <span class="text-slate-200">Heavy <span class="text-slate-400">(30-49%)</span></span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#ef4444]"></span>
-            <span class="text-slate-200">Gridlock <span class="text-slate-400">(&lt;30%)</span></span>
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-1.5 rounded-full bg-[#22c55e]"></span>
+              <span class="text-slate-200">Free flow <span class="text-slate-400">(&ge;75%)</span></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-1.5 rounded-full bg-[#eab308]"></span>
+              <span class="text-slate-200">Moderate <span class="text-slate-400">(50-74%)</span></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-1.5 rounded-full bg-[#f97316]"></span>
+              <span class="text-slate-200">Heavy <span class="text-slate-400">(30-49%)</span></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-1.5 rounded-full bg-[#ef4444]"></span>
+              <span class="text-slate-200">Gridlock <span class="text-slate-400">(&lt;30%)</span></span>
+            </div>
           </div>
         </div>
       </div>
@@ -299,6 +367,7 @@ onMounted(() => {
       :corridors="corridorSnapshots"
       :selected-corridor-id="selectedCorridorId"
       :time-label="currentTimeLabel"
+      :baseline-label="activeBaselineOption.shortLabel"
       @select-corridor="handleSelectAndFocusCorridor"
     />
 
@@ -306,6 +375,7 @@ onMounted(() => {
     <RainComparisonModal
       :open="showComparisonModal"
       :items="comparisonItems"
+      :baseline-label="activeBaselineOption.shortLabel"
       @close="showComparisonModal = false"
       @select-corridor="handleSelectAndFocusCorridor"
       @jump-to-preset="handleJumpToPreset"
