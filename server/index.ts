@@ -585,6 +585,60 @@ app.get('/api/analytics/compare-periods', (req, res) => {
   })
 })
 
+app.get('/api/bus/line-3', (_req, res) => {
+  const busLinePath = path.resolve(__dirname, '../data/bus-line-3.json')
+  if (!fs.existsSync(busLinePath)) {
+    res.status(404).json({ error: 'Bus line 3 data not found' })
+    return
+  }
+  try {
+    const data = JSON.parse(fs.readFileSync(busLinePath, 'utf-8'))
+    res.json(data)
+  } catch {
+    res.status(500).json({ error: 'Failed to parse bus line 3 data' })
+  }
+})
+
+app.post('/api/bus/line-3/signals', (req, res) => {
+  const busLinePath = path.resolve(__dirname, '../data/bus-line-3.json')
+  if (!fs.existsSync(busLinePath)) {
+    res.status(404).json({ error: 'Bus line 3 data not found' })
+    return
+  }
+  const incoming = req.body?.trafficLights
+  if (!Array.isArray(incoming)) {
+    res.status(400).json({ error: 'trafficLights array is required' })
+    return
+  }
+  try {
+    const data = JSON.parse(fs.readFileSync(busLinePath, 'utf-8')) as Record<string, unknown>
+    const sanitized = incoming
+      .filter(
+        (l): l is { id: string; name: string; lat: number; lon: number; distFromStartM: number; delaySec?: number } =>
+          Boolean(l) &&
+          typeof l.lat === 'number' &&
+          typeof l.lon === 'number' &&
+          typeof l.distFromStartM === 'number',
+      )
+      .sort((a, b) => a.distFromStartM - b.distFromStartM)
+      .map((l, idx) => ({
+        id: l.id || `signal-${idx + 1}`,
+        name: l.name || `Signal #${idx + 1}`,
+        lat: Number(l.lat.toFixed(6)),
+        lon: Number(l.lon.toFixed(6)),
+        distFromStartM: Math.round(l.distFromStartM),
+        ...(typeof l.delaySec === 'number' && l.delaySec >= 0 ? { delaySec: Math.round(l.delaySec) } : {}),
+      }))
+
+    data.trafficLights = sanitized
+    data.signalizedIntersections = sanitized.length
+    fs.writeFileSync(busLinePath, JSON.stringify(data, null, 2), 'utf-8')
+    res.json({ ok: true, count: sanitized.length })
+  } catch {
+    res.status(500).json({ error: 'Failed to save default traffic lights' })
+  }
+})
+
 // Serve built Vite frontend in production (for single-service Hetzner deployment)
 const distPath = path.resolve(__dirname, '../dist')
 if (fs.existsSync(path.join(distPath, 'index.html'))) {

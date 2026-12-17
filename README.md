@@ -2,8 +2,8 @@
 
 Interactive dark-mode traffic, weather correlation, and historical road-reconstruction analytics app for Batumi, Georgia. Tracks 21 major Batumi corridors 24/7 via the Google Maps Routes API + Open-Meteo Weather.
 
-- **Live Production URL:** https://batumi-traffic.duckdns.org
-- **Health & API Budget Check:** https://batumi-traffic.duckdns.org/api/health
+- **Live Production URL:** https://traffic.indev.ge
+- **Health & API Budget Check:** https://traffic.indev.ge/api/health
 
 ## Quick Local Commands
 
@@ -21,7 +21,7 @@ Interactive dark-mode traffic, weather correlation, and historical road-reconstr
 
 ## Production Deployment on Hetzner VPS (`2.29.162.178`)
 
-Deployed in `/var/www/batumi-traffic-heatmap` side-by-side with existing Nginx sites (`batumi-security`, `sdm-portal`) at **`https://batumi-traffic.duckdns.org`**:
+Deployed in `/var/www/batumi-traffic-heatmap` side-by-side with existing Nginx sites (`batumi-security`, `sdm-portal`) at **`https://traffic.indev.ge`**:
 
 ```bash
 ssh root@2.29.162.178

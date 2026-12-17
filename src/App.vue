@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import TrafficMap from './components/TrafficMap.vue'
 import TimelapseBar from './components/TimelapseBar.vue'
 import BottlenecksSidebar from './components/BottlenecksSidebar.vue'
 import RainComparisonModal from './components/RainComparisonModal.vue'
 import AnalyticsPage from './components/AnalyticsPage.vue'
+import BusSimulatorPage from './components/BusSimulatorPage.vue'
 import {
   type Corridor,
   type DaySummary,
@@ -27,7 +28,14 @@ const selectedCorridorId = ref<string | null>(null)
 const comparisonItems = ref<CorridorComparison[]>([])
 const showComparisonModal = ref<boolean>(false)
 const presentationMode = ref<boolean>(false)
-const activeView = ref<'map' | 'analytics'>('map')
+function parseViewFromHash(): 'map' | 'analytics' | 'bus' {
+  const h = window.location.hash
+  if (h.startsWith('#bus')) return 'bus'
+  if (h.startsWith('#analytics')) return 'analytics'
+  return 'map'
+}
+
+const activeView = ref<'map' | 'analytics' | 'bus'>(parseViewFromHash())
 
 const loading = ref<boolean>(true)
 const error = ref<string | null>(null)
@@ -187,8 +195,31 @@ watch(selectedDate, (newDate) => {
   }
 })
 
+watch(activeView, (view) => {
+  if (view === 'bus') {
+    if (!window.location.hash.startsWith('#bus')) {
+      window.location.hash = '#bus'
+    }
+  } else if (view === 'analytics') {
+    if (!window.location.hash.startsWith('#analytics')) {
+      window.location.hash = '#analytics'
+    }
+  } else if (window.location.hash) {
+    history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
+})
+
+function handleHashChange() {
+  activeView.value = parseViewFromHash()
+}
+
 onMounted(() => {
+  window.addEventListener('hashchange', handleHashChange)
   loadInitialData()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', handleHashChange)
 })
 </script>
 
@@ -198,6 +229,14 @@ onMounted(() => {
     :corridors="corridors"
     @back-to-map="activeView = 'map'"
     @focus-corridor-on-map="handleSelectAndFocusCorridor"
+  />
+
+  <BusSimulatorPage
+    v-else-if="activeView === 'bus'"
+    :corridors="corridorSnapshots"
+    :time-label="currentTimeLabel"
+    :date-label="dayData?.date ?? selectedDate"
+    @back-to-map="activeView = 'map'"
   />
 
   <div v-show="activeView === 'map'" class="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none">
@@ -235,6 +274,15 @@ onMounted(() => {
           >
             <span>📊</span>
             <span>Historical &amp; Reconstruction Data</span>
+          </button>
+
+          <button
+            type="button"
+            @click="activeView = 'bus'"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold transition cursor-pointer"
+          >
+            <span>🚌</span>
+            <span>Bus Line 3 Simulator</span>
           </button>
 
           <button

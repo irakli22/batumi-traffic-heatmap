@@ -154,6 +154,80 @@ export interface PeriodComparisonResponse {
   corridors: PeriodComparisonCorridorRow[]
 }
 
+export interface BusStop {
+  id: string
+  name: string
+  lat: number
+  lon: number
+  distFromStartM: number
+  dwellSec?: number
+}
+
+export interface TrafficLight {
+  id: string
+  name: string
+  lat: number
+  lon: number
+  distFromStartM: number
+  smart?: boolean
+  delaySec?: number
+}
+
+export interface BusLaneSection {
+  id: string
+  startDistM: number
+  endDistM: number
+}
+
+export type BusLaneType = 'painted' | 'enforced' | 'brt'
+
+export interface BusLineData {
+  id: string
+  ref: string
+  name: string
+  totalLengthM: number
+  coordinates: [number, number][]
+  stops: BusStop[]
+  signalizedIntersections: number
+  trafficLights?: TrafficLight[]
+}
+
+export type BusSpeedMode = 'live' | 'rush' | 'freeflow'
+
+export interface BusSimulationResult {
+  totalLengthKm: number
+  busLaneLengthKm: number
+  drivingTimeMin: number
+  dwellTimeMin: number
+  signalDelayMin: number
+  totalRouteTimeMin: number
+  avgSpeedKmh: number
+  stopCount: number
+}
+
+export interface PassengerTripResult {
+  nearestStop: BusStop
+  straightWalkM: number
+  streetWalkM: number
+  walkTimeMin: number
+  rideTimeToEndMin: number
+  totalTripMin: number
+}
+
+export interface DoorToDoorTripResult {
+  boardStop: BusStop
+  alightStop: BusStop
+  walkOriginM: number
+  walkOriginMin: number
+  busRideM: number
+  busRideMin: number
+  walkDestM: number
+  walkDestMin: number
+  totalWalkMin: number
+  totalTripMin: number
+  stopsPassed: number
+}
+
 export const MIN_GREEN_SPEED_KMH = 18
 
 export function getCongestionStyle(currentSpeed: number, freeFlowSpeed: number): {
