@@ -585,8 +585,12 @@ app.get('/api/analytics/compare-periods', (req, res) => {
   })
 })
 
-app.get('/api/bus/line-3', (_req, res) => {
-  const busLinePath = path.resolve(__dirname, '../data/bus-line-3.json')
+app.get('/api/bus/line-3', (req, res) => {
+  const isReturn = req.query.dir === 'return'
+  const busLinePath = path.resolve(
+    __dirname,
+    isReturn ? '../data/bus-line-3-return.json' : '../data/bus-line-3.json',
+  )
   if (!fs.existsSync(busLinePath)) {
     res.status(404).json({ error: 'Bus line 3 data not found' })
     return
@@ -600,7 +604,11 @@ app.get('/api/bus/line-3', (_req, res) => {
 })
 
 app.post('/api/bus/line-3/signals', (req, res) => {
-  const busLinePath = path.resolve(__dirname, '../data/bus-line-3.json')
+  const isReturn = req.query.dir === 'return' || req.body?.dir === 'return'
+  const busLinePath = path.resolve(
+    __dirname,
+    isReturn ? '../data/bus-line-3-return.json' : '../data/bus-line-3.json',
+  )
   if (!fs.existsSync(busLinePath)) {
     res.status(404).json({ error: 'Bus line 3 data not found' })
     return

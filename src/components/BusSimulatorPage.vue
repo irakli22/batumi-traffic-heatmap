@@ -17,6 +17,7 @@ import {
   mergeBusLaneSections,
   pointAtDistance,
   projectPointOntoPolyline,
+  samplePolylineArrows,
   slicePolylineByDistance,
   type LatLon,
 } from '../utils/busSim'
@@ -36,6 +37,7 @@ let map: L.Map | null = null
 let routeGlowLayer: L.Polyline | null = null
 let routeMainLayer: L.Polyline | null = null
 let busLaneLayerGroup: L.LayerGroup | null = null
+let routeArrowsLayerGroup: L.LayerGroup | null = null
 let lanePreviewLayer: L.Polyline | null = null
 let circlesLayerGroup: L.LayerGroup | null = null
 let stopsLayerGroup: L.LayerGroup | null = null
@@ -46,6 +48,7 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 const busLine = ref<BusLineData | null>(null)
+const direction = ref<'outbound' | 'return'>('outbound')
 const stops = ref<BusStop[]>([])
 const baselineStops = ref<BusStop[]>([])
 const trafficLights = ref<TrafficLight[]>([])
@@ -311,6 +314,7 @@ function renderRoute() {
   if (routeGlowLayer) routeGlowLayer.remove()
   if (routeMainLayer) routeMainLayer.remove()
   busLaneLayerGroup.clearLayers()
+  routeArrowsLayerGroup?.clearLayers()
 
   routeGlowLayer = L.polyline(busLine.value.coordinates, {
     color: '#38bdf8',
@@ -434,6 +438,23 @@ function renderRoute() {
       icon: startIcon,
       interactive: false,
     }).addTo(busLaneLayerGroup)
+  }
+
+  if (routeArrowsLayerGroup) {
+    const arrows = samplePolylineArrows(busLine.value.coordinates, 550)
+    for (const { lat, lon, angleDeg } of arrows) {
+      const arrowIcon = L.divIcon({
+        className: 'bus-route-arrow-icon',
+        html: `<svg width="10" height="10" viewBox="0 0 12 12" style="display:block;transform:rotate(${angleDeg.toFixed(1)}deg);filter:drop-shadow(0 1px 1.5px rgba(2,6,23,0.65));"><path d="M3 2.2 L8.8 6 L3 9.8" fill="none" stroke="rgba(255,255,255,0.78)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        iconSize: [10, 10],
+        iconAnchor: [5, 5],
+      })
+      L.marker([lat, lon], {
+        icon: arrowIcon,
+        interactive: false,
+        keyboard: false,
+      }).addTo(routeArrowsLayerGroup)
+    }
   }
 }
 
@@ -750,6 +771,9 @@ function applyDestInput() {
 
 const STORAGE_KEY = 'batumi-bus-line3-scenario-v1'
 const SAVES_LIST_KEY = 'batumi-bus-line3-saves-v1'
+function getStorageKey() {
+  return direction.value === 'return' ? `${STORAGE_KEY}-return` : STORAGE_KEY
+}
 const saveStatus = ref<'idle' | 'saved' | 'copied'>('idle')
 let saveStatusTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -816,7 +840,7 @@ function saveNewScenario() {
   newSaveName.value = ''
   persistSavedList()
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+    localStorage.setItem(getStorageKey(), JSON.stringify(data))
   } catch {
     // Ignore
   }
@@ -827,7 +851,7 @@ function loadSavedScenario(entry: SavedScenarioEntry) {
   applyScenario(entry.data)
   activeSaveId.value = entry.id
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(entry.data))
+    localStorage.setItem(getStorageKey(), JSON.stringify(entry.data))
   } catch {
     // Ignore
   }
@@ -842,7 +866,7 @@ function overwriteSavedScenario(id: string) {
   activeSaveId.value = id
   persistSavedList()
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+    localStorage.setItem(getStorageKey(), JSON.stringify(data))
   } catch {
     // Ignore
   }
@@ -962,7 +986,7 @@ function resetScenario() {
   smartSignalSec.value = 8
   walkRadiusM.value = 300
   activeSaveId.value = null
-  localStorage.removeItem(STORAGE_KEY)
+  localStorage.removeItem(getStorageKey())
   if (window.location.hash.startsWith('#bus?')) {
     history.replaceState(null, '', `${window.location.pathname}${window.location.search}#bus`)
   }
@@ -987,6 +1011,7 @@ function initMap() {
 
   circlesLayerGroup = L.layerGroup().addTo(map)
   busLaneLayerGroup = L.layerGroup().addTo(map)
+  routeArrowsLayerGroup = L.layerGroup().addTo(map)
   stopsLayerGroup = L.layerGroup().addTo(map)
   signalsLayerGroup = L.layerGroup().addTo(map)
   userLayerGroup = L.layerGroup().addTo(map)
@@ -1047,7 +1072,7 @@ async function loadBusLine() {
   loading.value = true
   error.value = null
   try {
-    const res = await fetch('/api/bus/line-3')
+    const res = await fetch(`/api/bus/line-3?dir=${direction.value}`)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = (await res.json()) as BusLineData
     busLine.value = data
@@ -1056,7 +1081,7 @@ async function loadBusLine() {
     trafficLights.value = (data.trafficLights ?? []).map((l) => ({ ...l, smart: false }))
 
     // Restore from shareable URL hash (?s=...) first, otherwise from localStorage
-    const hashQueryIdx = window.location.hash.indexOf('?s=')
+    const hashQueryIdx = direction.value === 'outbound' ? window.location.hash.indexOf('?s=') : -1
     let restored = false
     if (hashQueryIdx !== -1) {
       const encoded = window.location.hash.slice(hashQueryIdx + 3)
@@ -1068,7 +1093,7 @@ async function loadBusLine() {
     }
     if (!restored) {
       try {
-        const savedRaw = localStorage.getItem(STORAGE_KEY)
+        const savedRaw = localStorage.getItem(getStorageKey())
         if (savedRaw) {
           const parsed = JSON.parse(savedRaw) as SavedBusScenario
           applyScenario(parsed)
@@ -1092,6 +1117,19 @@ async function loadBusLine() {
   } finally {
     loading.value = false
   }
+}
+
+function switchDirection(dir: 'outbound' | 'return') {
+  if (dir === direction.value) return
+  clickMode.value = 'none'
+  selectedStopId.value = null
+  selectedLightId.value = null
+  pendingLaneStart.value = null
+  busLaneSections.value = []
+  fullRouteBusLane.value = false
+  activeSaveId.value = null
+  direction.value = dir
+  loadBusLine()
 }
 
 watch(clickMode, (mode) => {
@@ -1123,7 +1161,7 @@ const defaultSignalsStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 async function saveDefaultSignals() {
   defaultSignalsStatus.value = 'saving'
   try {
-    const res = await fetch('/api/bus/line-3/signals', {
+    const res = await fetch(`/api/bus/line-3/signals?dir=${direction.value}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ trafficLights: trafficLights.value }),
@@ -1328,6 +1366,34 @@ onBeforeUnmount(() => {
           <h1 class="text-sm font-bold text-white truncate">
             {{ busLine?.name ?? 'Batumi Bus Line 3' }}
           </h1>
+        </div>
+
+        <!-- Direction Switcher -->
+        <div class="grid grid-cols-2 gap-1 mt-2 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+          <button
+            type="button"
+            @click="switchDirection('outbound')"
+            :class="[
+              'py-1 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate',
+              direction === 'outbound'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent',
+            ]"
+          >
+            Apkhazeti → Kaczynski
+          </button>
+          <button
+            type="button"
+            @click="switchDirection('return')"
+            :class="[
+              'py-1 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate',
+              direction === 'return'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent',
+            ]"
+          >
+            Kaczynski → Apkhazeti
+          </button>
         </div>
 
         <p class="text-[11px] text-slate-400 mt-1">
@@ -2139,3 +2205,11 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+:deep(.bus-route-arrow-icon) {
+  pointer-events: none;
+  background: transparent;
+  border: none;
+}
+</style>

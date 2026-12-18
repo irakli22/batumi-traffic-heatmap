@@ -179,6 +179,55 @@ export function pointAtDistance(polyline: LatLon[], targetM: number): LatLon {
 }
 
 /**
+ * Samples evenly spaced points and clockwise CSS rotation angles (deg, 0° = East)
+ * along a polyline for rendering directional route arrows.
+ */
+export function samplePolylineArrows(
+  polyline: LatLon[],
+  intervalM = 450,
+): Array<{ lat: number; lon: number; angleDeg: number }> {
+  if (polyline.length < 2 || intervalM <= 0) return []
+
+  let totalLength = 0
+  for (let i = 0; i < polyline.length - 1; i++) {
+    totalLength += haversineM(polyline[i], polyline[i + 1])
+  }
+  const maxDist = totalLength - intervalM / 4
+  if (maxDist <= intervalM / 2) return []
+
+  const arrows: Array<{ lat: number; lon: number; angleDeg: number }> = []
+  let nextSample = intervalM / 2
+  let cumDist = 0
+
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = polyline[i]
+    const b = polyline[i + 1]
+    const segLen = haversineM(a, b)
+    if (segLen <= 0) continue
+
+    while (nextSample <= cumDist + segLen && nextSample <= maxDist) {
+      const t = (nextSample - cumDist) / segLen
+      const lat = a[0] + t * (b[0] - a[0])
+      const lon = a[1] + t * (b[1] - a[1])
+      const dLat = b[0] - a[0]
+      const dLon = (b[1] - a[1]) * Math.cos((lat * Math.PI) / 180)
+      const angleDeg = Math.atan2(-dLat, dLon) * (180 / Math.PI)
+
+      arrows.push({
+        lat: Number(lat.toFixed(6)),
+        lon: Number(lon.toFixed(6)),
+        angleDeg: Number(angleDeg.toFixed(1)),
+      })
+      nextSample += intervalM
+    }
+
+    cumDist += segLen
+  }
+
+  return arrows
+}
+
+/**
  * Normalizes, filters (<40m), sorts, and merges overlapping or adjacent bus lane sections.
  */
 export function mergeBusLaneSections(

@@ -117,6 +117,24 @@ function projectPointOntoPolyline(
   }
 }
 
+async function fetchRelationFull(relationId: number): Promise<{ elements: OsmElement[] }> {
+  const url = `https://api.openstreetmap.org/api/0.6/relation/${relationId}/full.json`
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': 'batumi-traffic-heatmap/1.0',
+      'Accept': 'application/json',
+    },
+  })
+  if (!res.ok) {
+    throw new Error(`${url} returned HTTP ${res.status}`)
+  }
+  const data = (await res.json()) as { elements?: OsmElement[] }
+  if (!data.elements || data.elements.length === 0) {
+    throw new Error(`${url} returned 0 elements`)
+  }
+  return { elements: data.elements }
+}
+
 async function queryOverpass(query: string): Promise<{ elements: OsmElement[] }> {
   let lastError: unknown
   for (const url of OVERPASS_ENDPOINTS) {
@@ -230,7 +248,15 @@ function stitchWayMembers(relation: OsmRelation, wayMap: Map<number, OsmWay>, no
 }
 
 async function main() {
-  const query = `
+  const isReturn = process.argv.includes('--return')
+  const relationId = isReturn ? 14554635 : 7779686
+
+  let elements: OsmElement[]
+  if (isReturn) {
+    console.log(`[fetch-bus-line] Fetching OSM relation ${relationId} (return direction) via OSM API...`)
+    ;({ elements } = await fetchRelationFull(relationId))
+  } else {
+    const query = `
 [out:json][timeout:30];
 (
   relation(7779686);
@@ -240,8 +266,9 @@ out body;
 >;
 out skel qt;
 `
-  console.log('[fetch-bus-line] Querying Overpass for Batumi Bus Line 3 (relation 7779686)...')
-  const { elements } = await queryOverpass(query)
+    console.log('[fetch-bus-line] Querying Overpass for Batumi Bus Line 3 (relation 7779686)...')
+    ;({ elements } = await queryOverpass(query))
+  }
 
   const nodeMap = new Map<number, OsmNode>()
   const wayMap = new Map<number, OsmWay>()
@@ -252,13 +279,13 @@ out skel qt;
       nodeMap.set(el.id, el)
     } else if (el.type === 'way') {
       wayMap.set(el.id, el)
-    } else if (el.type === 'relation' && el.id === 7779686) {
+    } else if (el.type === 'relation' && el.id === relationId) {
       relation = el
     }
   }
 
   if (!relation) {
-    throw new Error('Relation 7779686 not found in Overpass response')
+    throw new Error(`Relation ${relationId} not found in response`)
   }
 
   const coordinates = stitchWayMembers(relation, wayMap, nodeMap)
@@ -342,20 +369,77 @@ out skel qt;
     })
   }
 
+  let projectedTrafficLights: Array<{
+    id: string
+    name: string
+    lat: number
+    lon: number
+    distFromStartM: number
+    delaySec?: number
+  }> | undefined
+
+  if (isReturn) {
+    const outboundPath = path.resolve(__dirname, '../data/bus-line-3.json')
+    if (fs.existsSync(outboundPath)) {
+      const outboundData = JSON.parse(fs.readFileSync(outboundPath, 'utf-8')) as {
+        trafficLights?: Array<{
+          id: string
+          name: string
+          lat: number
+          lon: number
+          distFromStartM: number
+          delaySec?: number
+        }>
+      }
+      const rawLights = outboundData.trafficLights ?? []
+      const matched = rawLights
+        .map((l) => {
+          const proj = projectPointOntoPolyline([l.lat, l.lon], coordinates)
+          return {
+            light: l,
+            distFromStartM: proj.distFromStartM,
+            distToRouteM: proj.distToRouteM,
+          }
+        })
+        .filter((m) => m.distToRouteM <= 45)
+        .sort((a, b) => a.distFromStartM - b.distFromStartM)
+
+      const dedupedLights: typeof rawLights = []
+      for (const m of matched) {
+        const prev = dedupedLights[dedupedLights.length - 1]
+        if (prev && Math.abs(m.distFromStartM - prev.distFromStartM) < 60) {
+          continue
+        }
+        dedupedLights.push({
+          ...m.light,
+          id: `signal-${dedupedLights.length + 1}`,
+          distFromStartM: m.distFromStartM,
+        })
+      }
+      projectedTrafficLights = dedupedLights
+    }
+  }
+
   const output = {
-    id: 'line-3',
+    id: isReturn ? 'line-3-return' : 'line-3',
     ref: '3',
-    name: '№3: Apkhazeti St – Kaczynski St (Center)',
+    name: isReturn
+      ? '№3: Kaczynski St – Apkhazeti St (Center)'
+      : '№3: Apkhazeti St – Kaczynski St (Center)',
     totalLengthM,
     coordinates,
     stops: dedupedStops,
     signalizedIntersections: 10,
+    ...(projectedTrafficLights ? { trafficLights: projectedTrafficLights } : {}),
   }
 
-  const outPath = path.resolve(__dirname, '../data/bus-line-3.json')
+  const outPath = path.resolve(
+    __dirname,
+    isReturn ? '../data/bus-line-3-return.json' : '../data/bus-line-3.json',
+  )
   fs.writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8')
   console.log(
-    `[fetch-bus-line] Saved ${outPath}: ${coordinates.length} coords, ${(totalLengthM / 1000).toFixed(2)} km, ${dedupedStops.length} stops.`,
+    `[fetch-bus-line] Saved ${outPath}: ${coordinates.length} coords, ${(totalLengthM / 1000).toFixed(2)} km, ${dedupedStops.length} stops${projectedTrafficLights ? `, ${projectedTrafficLights.length} lights` : ''}.`,
   )
 }
 
