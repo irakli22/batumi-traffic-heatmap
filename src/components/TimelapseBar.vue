@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { DaySummary, WeatherLog } from '../types'
+import { useI18n } from '../i18n'
+
+const { locale, t } = useI18n()
 
 const props = defineProps<{
   dates: DaySummary[]
@@ -133,9 +136,9 @@ const weatherInfo = computed(() => {
   if (!w) {
     return {
       icon: '☁️',
-      label: 'Cloudy',
+      label: t('weatherCloudy'),
       temp: '--°C',
-      rain: '0.0 mm/h',
+      rain: `0.0 ${t('mmh')}`,
       isRaining: false,
       isHeavyRain: false,
     }
@@ -147,9 +150,9 @@ const weatherInfo = computed(() => {
   if (rain >= 2.5 || w.weather_code >= 65) {
     return {
       icon: '⛈️',
-      label: 'Heavy Rain',
+      label: t('weatherHeavyRain'),
       temp,
-      rain: `${rain.toFixed(1)} mm/h`,
+      rain: `${rain.toFixed(1)} ${t('mmh')}`,
       isRaining: true,
       isHeavyRain: true,
     }
@@ -157,9 +160,9 @@ const weatherInfo = computed(() => {
   if (rain >= 0.4 || w.weather_code >= 61) {
     return {
       icon: '🌧️',
-      label: 'Rain',
+      label: t('weatherRain'),
       temp,
-      rain: `${rain.toFixed(1)} mm/h`,
+      rain: `${rain.toFixed(1)} ${t('mmh')}`,
       isRaining: true,
       isHeavyRain: false,
     }
@@ -167,18 +170,18 @@ const weatherInfo = computed(() => {
   if (w.weather_code >= 2) {
     return {
       icon: '⛅',
-      label: 'Partly Cloudy',
+      label: t('weatherPartlyCloudy'),
       temp,
-      rain: '0.0 mm/h',
+      rain: `0.0 ${t('mmh')}`,
       isRaining: false,
       isHeavyRain: false,
     }
   }
   return {
     icon: '☀️',
-    label: 'Clear / Dry',
+    label: t('weatherClearDry'),
     temp,
-    rain: '0.0 mm/h',
+    rain: `0.0 ${t('mmh')}`,
     isRaining: false,
     isHeavyRain: false,
   }
@@ -186,20 +189,21 @@ const weatherInfo = computed(() => {
 
 function formatDateOption(d: DaySummary): string {
   const dateObj = new Date(d.date + 'T12:00:00')
-  const weekday = dateObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+  const dateLocale = locale.value === 'ka' ? 'ka-GE' : 'en-US'
+  const weekday = dateObj.toLocaleDateString(dateLocale, { weekday: 'short', month: 'short', day: 'numeric' })
   if (d.max_rain_mm >= 2.0) {
-    return `🌧️ ${weekday} (${d.date}) • Rainy (${d.max_rain_mm}mm)`
+    return `🌧️ ${weekday} (${d.date}) • ${t('dateRainy', { mm: d.max_rain_mm })}`
   }
   if (d.max_rain_mm > 0) {
-    return `🌦️ ${weekday} (${d.date}) • Light Rain`
+    return `🌦️ ${weekday} (${d.date}) • ${t('dateLightRain')}`
   }
-  return `☀️ ${weekday} (${d.date}) • Dry`
+  return `☀️ ${weekday} (${d.date}) • ${t('dateDry')}`
 }
 
 function formatMarkerLabel(hhmm: string, compact: boolean): { label: string; isRush: boolean } {
   const isRush = hhmm === '09:00' || hhmm === '18:00'
   if (isRush && !compact) {
-    return { label: `${hhmm} Rush`, isRush: true }
+    return { label: `${hhmm} ${t('rushSuffix')}`, isRush: true }
   }
   return { label: hhmm, isRush }
 }
@@ -261,10 +265,10 @@ const timeMarkers = computed(() => {
   return [
     { label: '00:00', slot: 0, isRush: false },
     { label: '06:00', slot: 6, isRush: false },
-    { label: '09:00 Rush', slot: 9, isRush: true },
+    { label: `09:00 ${t('rushSuffix')}`, slot: 9, isRush: true },
     { label: '12:00', slot: 12, isRush: false },
     { label: '15:00', slot: 15, isRush: false },
-    { label: '18:00 Rush', slot: 18, isRush: true },
+    { label: `18:00 ${t('rushSuffix')}`, slot: 18, isRush: true },
     { label: '21:00', slot: 21, isRush: false },
     { label: '23:00', slot: 23, isRush: false },
   ]
@@ -283,7 +287,7 @@ const timeMarkers = computed(() => {
         <!-- Date Selector -->
         <div class="flex items-center gap-2 shrink-0">
           <label for="date-picker" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Date
+            {{ t('dateLabel') }}
           </label>
           <select
             id="date-picker"
@@ -302,7 +306,7 @@ const timeMarkers = computed(() => {
           <button
             type="button"
             @click="stepBy(-1)"
-            title="Previous hour"
+            :title="t('previousHour')"
             class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -328,13 +332,13 @@ const timeMarkers = computed(() => {
             <svg v-else class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 24 24">
               <path d="M8 5v14l11-7z" />
             </svg>
-            <span>{{ isPlaying ? 'Pause' : 'Play 24h' }}</span>
+            <span>{{ isPlaying ? t('pause') : t('play24h') }}</span>
           </button>
 
           <button
             type="button"
             @click="stepBy(1)"
-            title="Next hour"
+            :title="t('nextHour')"
             class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -346,7 +350,7 @@ const timeMarkers = computed(() => {
           <button
             type="button"
             @click="cycleSpeed"
-            title="Click to change playback speed"
+            :title="t('playbackSpeedTitle')"
             class="w-12 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-mono text-xs font-semibold transition cursor-pointer text-center"
           >
             {{ currentSpeedOption.label }}
@@ -384,10 +388,10 @@ const timeMarkers = computed(() => {
           </div>
 
           <div
-            class="w-[116px] justify-center hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/70 border border-slate-700/80 text-xs whitespace-nowrap tabular-nums"
-            title="Average traffic flow across all 12 Batumi corridors"
+            class="w-[128px] justify-center hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/70 border border-slate-700/80 text-xs whitespace-nowrap tabular-nums"
+            :title="t('cityFlowTitle')"
           >
-            <span class="text-slate-400">City Flow:</span>
+            <span class="text-slate-400">{{ t('cityFlowLabel') }}</span>
             <span
               class="font-mono font-bold"
               :class="

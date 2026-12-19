@@ -179,6 +179,44 @@ export function pointAtDistance(polyline: LatLon[], targetM: number): LatLon {
 }
 
 /**
+ * Computes total length (m) of a polyline.
+ */
+export function polylineLengthM(polyline: LatLon[]): number {
+  let total = 0
+  for (let i = 0; i < polyline.length - 1; i++) {
+    total += haversineM(polyline[i], polyline[i + 1])
+  }
+  return total
+}
+
+/**
+ * Replaces the section between startDistM and endDistM of `original` with `replacement`.
+ */
+export function spliceRouteSection(
+  original: LatLon[],
+  startDistM: number,
+  endDistM: number,
+  replacement: LatLon[],
+): LatLon[] {
+  const lo = Math.min(startDistM, endDistM)
+  const hi = Math.max(startDistM, endDistM)
+  const total = polylineLengthM(original)
+
+  const prefix = lo > 1 ? slicePolylineByDistance(original, 0, lo) : []
+  const suffix = hi < total - 1 ? slicePolylineByDistance(original, hi, total) : []
+  const combined = [...prefix, ...replacement, ...suffix]
+
+  const cleaned: LatLon[] = []
+  for (const pt of combined) {
+    const prev = cleaned[cleaned.length - 1]
+    if (!prev || haversineM(prev, pt) >= 0.5) {
+      cleaned.push(pt)
+    }
+  }
+  return cleaned
+}
+
+/**
  * Samples evenly spaced points and clockwise CSS rotation angles (deg, 0° = East)
  * along a polyline for rendering directional route arrows.
  */
@@ -582,6 +620,34 @@ export function computePassengerTrip(
     streetWalkM,
     walkTimeMin: Number(walkTimeMin.toFixed(1)),
     rideTimeToEndMin: Number(rideTimeToEndMin.toFixed(1)),
-    totalTripMin: Number((walkTimeMin + rideTimeToEndMin).toFixed(1)),
+    totalTripMin: Number((walkTimeMin + rideTimeMin).toFixed(1)),
+  }
+}
+
+/**
+ * Snaps a list of [lat, lon] waypoints to real streets using the public OSRM driving router.
+ * Falls back gracefully to straight-line waypoints on any network or API error.
+ */
+export async function fetchOsrmRoute(waypoints: LatLon[]): Promise<LatLon[]> {
+  if (waypoints.length < 2) return waypoints
+
+  const coordStr = waypoints.map(([lat, lon]) => `${lon},${lat}`).join(';')
+  const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`
+
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return waypoints
+    const data = (await res.json()) as {
+      routes?: Array<{
+        geometry?: {
+          coordinates?: Array<[number, number]>
+        }
+      }>
+    }
+    const coords = data.routes?.[0]?.geometry?.coordinates
+    if (!Array.isArray(coords) || coords.length < 2) return waypoints
+    return coords.map(([lon, lat]) => [lat, lon] as LatLon)
+  } catch {
+    return waypoints
   }
 }

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import L from 'leaflet'
+import LanguageSwitcher from './LanguageSwitcher.vue'
+import { useI18n } from '../i18n'
 import type {
   BusLaneSection,
   BusLaneType,
@@ -14,11 +16,14 @@ import {
   BUS_LANE_BENCHMARKS,
   computeBusSimulation,
   computeDoorToDoorTrip,
+  fetchOsrmRoute,
   mergeBusLaneSections,
   pointAtDistance,
+  polylineLengthM,
   projectPointOntoPolyline,
   samplePolylineArrows,
   slicePolylineByDistance,
+  spliceRouteSection,
   type LatLon,
 } from '../utils/busSim'
 
@@ -32,6 +37,8 @@ const emit = defineEmits<{
   (e: 'backToMap'): void
 }>()
 
+const { t, locale } = useI18n()
+
 const mapContainer = ref<HTMLElement | null>(null)
 let map: L.Map | null = null
 let routeGlowLayer: L.Polyline | null = null
@@ -43,6 +50,7 @@ let circlesLayerGroup: L.LayerGroup | null = null
 let stopsLayerGroup: L.LayerGroup | null = null
 let signalsLayerGroup: L.LayerGroup | null = null
 let userLayerGroup: L.LayerGroup | null = null
+let customWaypointsLayerGroup: L.LayerGroup | null = null
 
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -54,14 +62,21 @@ const baselineStops = ref<BusStop[]>([])
 const trafficLights = ref<TrafficLight[]>([])
 
 // UI & Scenario controls
-const clickMode = ref<'none' | 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane' | 'add-signal'>('none')
+const clickMode = ref<'none' | 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane' | 'add-signal' | 'edit-route'>('none')
 
-function toggleClickMode(mode: 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane' | 'add-signal') {
+function toggleClickMode(mode: 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane' | 'add-signal' | 'edit-route') {
   pendingLaneStart.value = null
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
   const next = clickMode.value === mode ? 'none' : mode
   clickMode.value = next
   selectedLightId.value = null
   selectedStopId.value = null
+  if (next === 'edit-route' && routeEditMode.value === 'new-line') {
+    renderNewLineWaypoints()
+  } else {
+    customWaypointsLayerGroup?.clearLayers()
+  }
 }
 const resultsTab = ref<'line' | 'trip'>('line')
 const speedMode = ref<BusSpeedMode>('live')
@@ -75,6 +90,38 @@ const dwellSec = ref(25)
 const normalSignalSec = ref(30)
 const smartSignalSec = ref(8)
 const walkRadiusM = ref<0 | 300 | 500>(300)
+
+// Custom route editor state (2-click section reroute + optional off-route via-points, or brand-new line)
+const routeEditMode = ref<'reroute' | 'new-line'>('reroute')
+const isNewLine = ref(false)
+const newLineWaypoints = ref<LatLon[]>([])
+const preNewLineSnapshot = ref<{
+  coords: LatLon[] | null
+  stops: BusStop[]
+  trafficLights: TrafficLight[]
+  busLaneSections: BusLaneSection[]
+  fullRouteBusLane: boolean
+  activeSaveId: string | null
+} | null>(null)
+const pendingRerouteStart = ref<{ lat: number; lon: number; distM: number } | null>(null)
+const pendingRerouteVias = ref<LatLon[]>([])
+const routeHistory = ref<Array<{ coords: LatLon[] | null; stops: BusStop[]; trafficLights: TrafficLight[]; busLaneSections: BusLaneSection[] }>>([])
+const customRouteCoords = ref<LatLon[] | null>(null)
+const isRouting = ref(false)
+
+const activeCoordinates = computed<LatLon[]>(() => {
+  if (customRouteCoords.value && customRouteCoords.value.length >= 2) {
+    return customRouteCoords.value
+  }
+  if (isNewLine.value) {
+    return []
+  }
+  return busLine.value?.coordinates ?? []
+})
+
+const isCustomRoute = computed(() =>
+  Boolean(customRouteCoords.value && customRouteCoords.value.length >= 2),
+)
 
 const selectedStopId = ref<string | null>(null)
 const selectedStop = computed<BusStop | null>(
@@ -203,7 +250,7 @@ const baselineSim = computed(() => {
 const currentSim = computed(() => {
   if (!busLine.value) return null
   return computeBusSimulation({
-    coordinates: busLine.value.coordinates,
+    coordinates: activeCoordinates.value,
     stops: stops.value,
     corridors: props.corridors,
     dwellSec: dwellSec.value,
@@ -272,7 +319,7 @@ const currentTrip = computed(() => {
   return computeDoorToDoorTrip({
     origin: originCoord.value,
     destination: destCoord.value,
-    coordinates: busLine.value.coordinates,
+    coordinates: activeCoordinates.value,
     stops: stops.value,
     corridors: props.corridors,
     dwellSec: dwellSec.value,
@@ -316,7 +363,10 @@ function renderRoute() {
   busLaneLayerGroup.clearLayers()
   routeArrowsLayerGroup?.clearLayers()
 
-  routeGlowLayer = L.polyline(busLine.value.coordinates, {
+  const coords = activeCoordinates.value
+  if (coords.length < 2) return
+
+  routeGlowLayer = L.polyline(coords, {
     color: '#38bdf8',
     weight: 10,
     opacity: 0.18,
@@ -324,7 +374,7 @@ function renderRoute() {
     lineJoin: 'round',
   }).addTo(map)
 
-  routeMainLayer = L.polyline(busLine.value.coordinates, {
+  routeMainLayer = L.polyline(coords, {
     color: '#38bdf8',
     weight: 4,
     opacity: 0.85,
@@ -333,7 +383,7 @@ function renderRoute() {
   }).addTo(map)
 
   if (fullRouteBusLane.value) {
-    L.polyline(busLine.value.coordinates, {
+    L.polyline(coords, {
       color: '#10b981',
       weight: 6.5,
       opacity: 0.95,
@@ -342,7 +392,7 @@ function renderRoute() {
     }).addTo(busLaneLayerGroup)
   } else {
     for (const sec of busLaneSections.value) {
-      const sliced = slicePolylineByDistance(busLine.value.coordinates, sec.startDistM, sec.endDistM)
+      const sliced = slicePolylineByDistance(coords, sec.startDistM, sec.endDistM)
       if (sliced.length >= 2) {
         const lenKm = ((sec.endDistM - sec.startDistM) / 1000).toFixed(2)
         const isLaneEditable = clickMode.value === 'mark-lane'
@@ -356,7 +406,7 @@ function renderRoute() {
         }).addTo(busLaneLayerGroup)
 
         if (isLaneEditable) {
-          laneLine.bindTooltip(`Bus Lane (${lenKm} km) — click to remove`, {
+          laneLine.bindTooltip(t('tooltipBusLaneRemove', { km: lenKm }), {
             sticky: true,
           })
 
@@ -391,7 +441,7 @@ function renderRoute() {
             { role: 'end', distM: sec.endDistM },
           ]
           for (const ep of endpoints) {
-            const [hLat, hLon] = pointAtDistance(busLine.value.coordinates, ep.distM)
+            const [hLat, hLon] = pointAtDistance(coords, ep.distM)
             const handleIcon = L.divIcon({
               className: 'lane-endpoint-handle',
               html: `<div style="width:12px;height:12px;border-radius:9999px;background:#10b981;border:2px solid #ffffff;box-shadow:0 0 8px rgba(16,185,129,0.85);cursor:grab;"></div>`,
@@ -402,13 +452,13 @@ function renderRoute() {
               icon: handleIcon,
               draggable: true,
             })
-              .bindTooltip('Drag to extend or shrink bus lane', { direction: 'top', offset: [0, -6] })
+              .bindTooltip(t('tooltipDragBusLane'), { direction: 'top', offset: [0, -6] })
               .addTo(busLaneLayerGroup)
 
             handle.on('dragend', () => {
               if (!busLine.value) return
               const pos = handle.getLatLng()
-              const proj = projectPointOntoPolyline([pos.lat, pos.lng], busLine.value.coordinates)
+              const proj = projectPointOntoPolyline([pos.lat, pos.lng], activeCoordinates.value)
               const updated = busLaneSections.value.map((item) => {
                 if (item.id !== sec.id) return item
                 return ep.role === 'start'
@@ -441,7 +491,7 @@ function renderRoute() {
   }
 
   if (routeArrowsLayerGroup) {
-    const arrows = samplePolylineArrows(busLine.value.coordinates, 550)
+    const arrows = samplePolylineArrows(coords, 550)
     for (const { lat, lon, angleDeg } of arrows) {
       const arrowIcon = L.divIcon({
         className: 'bus-route-arrow-icon',
@@ -501,7 +551,7 @@ function renderStopsAndCircles() {
       interactive: isStopToolActive,
       draggable: isStopToolActive,
     })
-      .bindTooltip(`${s.name} (${s.dwellSec ?? dwellSec.value}s dwell) — click to edit, drag to move`, {
+      .bindTooltip(t('tooltipStopEdit', { name: s.name, sec: s.dwellSec ?? dwellSec.value }), {
         direction: 'top',
         offset: [0, -6],
       })
@@ -522,7 +572,7 @@ function renderStopsAndCircles() {
       marker.on('dragend', () => {
         if (!busLine.value) return
         const pos = marker.getLatLng()
-        const proj = projectPointOntoPolyline([pos.lat, pos.lng], busLine.value.coordinates)
+        const proj = projectPointOntoPolyline([pos.lat, pos.lng], activeCoordinates.value)
         stops.value = stops.value
           .map((item) =>
             item.id === s.id
@@ -593,7 +643,7 @@ function renderTrafficLights() {
       m.on('dragend', () => {
         if (!busLine.value) return
         const pos = m.getLatLng()
-        const proj = projectPointOntoPolyline([pos.lat, pos.lng], busLine.value.coordinates)
+        const proj = projectPointOntoPolyline([pos.lat, pos.lng], activeCoordinates.value)
         trafficLights.value = trafficLights.value
           .map((item) =>
             item.id === light.id
@@ -616,7 +666,7 @@ let customSignalCounter = 1
 
 function addSignalAt(lat: number, lon: number) {
   if (!busLine.value) return
-  const proj = projectPointOntoPolyline([lat, lon], busLine.value.coordinates)
+  const proj = projectPointOntoPolyline([lat, lon], activeCoordinates.value)
   const newLight: TrafficLight = {
     id: `custom-signal-${Date.now()}-${customSignalCounter++}`,
     name: `Signal ${trafficLights.value.length + 1}`,
@@ -629,8 +679,9 @@ function addSignalAt(lat: number, lon: number) {
 }
 
 function renderUserPins() {
-  if (!userLayerGroup || !currentTrip.value) return
+  if (!userLayerGroup) return
   userLayerGroup.clearLayers()
+  if (!currentTrip.value || (isNewLine.value && clickMode.value === 'edit-route' && routeEditMode.value === 'new-line')) return
 
   const trip = currentTrip.value
 
@@ -653,7 +704,7 @@ function renderUserPins() {
     iconAnchor: [11, 11],
   })
   L.marker(originCoord.value, { icon: pinA })
-    .bindTooltip(`Start (A) → ${trip.boardStop.name} (${trip.walkOriginMin}m walk)`, {
+    .bindTooltip(t('tooltipWalkStart', { stop: trip.boardStop.name, min: trip.walkOriginMin }), {
       direction: 'top',
       offset: [0, -10],
     })
@@ -678,7 +729,7 @@ function renderUserPins() {
     iconAnchor: [11, 11],
   })
   L.marker(destCoord.value, { icon: pinB })
-    .bindTooltip(`End (B) ← ${trip.alightStop.name} (${trip.walkDestMin}m walk)`, {
+    .bindTooltip(t('tooltipWalkEnd', { stop: trip.alightStop.name, min: trip.walkDestMin }), {
       direction: 'top',
       offset: [0, -10],
     })
@@ -692,7 +743,7 @@ function removeStop(stopId: string) {
 
 function addStopAt(lat: number, lon: number) {
   if (!busLine.value) return
-  const proj = projectPointOntoPolyline([lat, lon], busLine.value.coordinates)
+  const proj = projectPointOntoPolyline([lat, lon], activeCoordinates.value)
   const newStop: BusStop = {
     id: `custom-stop-${customStopCounter++}`,
     name: `Custom Stop ${customStopCounter - 1}`,
@@ -705,7 +756,7 @@ function addStopAt(lat: number, lon: number) {
 
 function handleMarkLaneClick(lat: number, lon: number) {
   if (!busLine.value) return
-  const proj = projectPointOntoPolyline([lat, lon], busLine.value.coordinates)
+  const proj = projectPointOntoPolyline([lat, lon], activeCoordinates.value)
   if (!pendingLaneStart.value) {
     pendingLaneStart.value = { lat: proj.lat, lon: proj.lon, distM: proj.distFromStartM }
     return
@@ -720,6 +771,281 @@ function handleMarkLaneClick(lat: number, lon: number) {
     ...busLaneSections.value,
     { id: `lane-${customLaneCounter++}`, startDistM, endDistM },
   ])
+}
+
+function renderRerouteMarker() {
+  if (!customWaypointsLayerGroup) return
+  customWaypointsLayerGroup.clearLayers()
+  if (!pendingRerouteStart.value) return
+
+  const startIcon = L.divIcon({
+    className: 'custom-route-wp-icon',
+    html: `<div style="width:16px;height:16px;border-radius:9999px;background:#f59e0b;border:2.5px solid #ffffff;box-shadow:0 0 12px rgba(245,158,11,0.9);"></div>`,
+    iconSize: [16, 16],
+    iconAnchor: [8, 8],
+  })
+  L.marker([pendingRerouteStart.value.lat, pendingRerouteStart.value.lon], {
+    icon: startIcon,
+    interactive: false,
+  })
+    .bindTooltip(t('tooltipRerouteStart'), { direction: 'top', offset: [0, -8] })
+    .addTo(customWaypointsLayerGroup)
+
+  pendingRerouteVias.value.forEach(([vLat, vLon], idx) => {
+    const viaIcon = L.divIcon({
+      className: 'custom-route-wp-icon',
+      html: `<div style="width:20px;height:20px;border-radius:9999px;background:#fbbf24;color:#0f172a;font-size:10px;font-weight:700;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;">${idx + 1}</div>`,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+    })
+    L.marker([vLat, vLon], {
+      icon: viaIcon,
+      interactive: false,
+    })
+      .bindTooltip(t('tooltipDetourVia', { num: idx + 1 }), { direction: 'top', offset: [0, -8] })
+      .addTo(customWaypointsLayerGroup!)
+  })
+}
+
+async function handleRerouteClick(lat: number, lon: number) {
+  const coords = activeCoordinates.value
+  if (coords.length < 2) return
+  const proj = projectPointOntoPolyline([lat, lon], coords)
+
+  if (!pendingRerouteStart.value) {
+    pendingRerouteStart.value = { lat: proj.lat, lon: proj.lon, distM: proj.distFromStartM }
+    pendingRerouteVias.value = []
+    renderRerouteMarker()
+    return
+  }
+
+  // Click off the route (>45m away) -> add a via-point so the user can detour around a block/street
+  if (proj.distToRouteM > 45) {
+    pendingRerouteVias.value = [...pendingRerouteVias.value, [lat, lon]]
+    renderRerouteMarker()
+    return
+  }
+
+  const first = pendingRerouteStart.value
+  const second = { lat: proj.lat, lon: proj.lon, distM: proj.distFromStartM }
+  const vias = [...pendingRerouteVias.value]
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
+  renderRerouteMarker()
+
+  const lo = Math.min(first.distM, second.distM)
+  const hi = Math.max(first.distM, second.distM)
+  if (hi - lo < 40) return
+
+  const forward = first.distM <= second.distM
+  const startPt: LatLon = forward ? [first.lat, first.lon] : [second.lat, second.lon]
+  const endPt: LatLon = forward ? [second.lat, second.lon] : [first.lat, first.lon]
+  const orderedVias = forward ? vias : [...vias].reverse()
+
+  routeHistory.value = [
+    ...routeHistory.value,
+    {
+      coords: customRouteCoords.value ? [...customRouteCoords.value] : null,
+      stops: stops.value.map((s) => ({ ...s })),
+      trafficLights: trafficLights.value.map((l) => ({ ...l })),
+      busLaneSections: busLaneSections.value.map((sec) => ({ ...sec })),
+    },
+  ]
+
+  isRouting.value = true
+  try {
+    const shortcut = await fetchOsrmRoute([startPt, ...orderedVias, endPt])
+    const newCoords = spliceRouteSection(coords, lo, hi, shortcut)
+    const deltaDist = polylineLengthM(shortcut) - (hi - lo)
+
+    stops.value = stops.value
+      .filter((s) => s.distFromStartM <= lo + 25 || s.distFromStartM >= hi - 25)
+      .map((s) =>
+        s.distFromStartM >= hi - 25
+          ? { ...s, distFromStartM: Math.max(0, Math.round(s.distFromStartM + deltaDist)) }
+          : s,
+      )
+
+    trafficLights.value = trafficLights.value
+      .filter((l) => l.distFromStartM <= lo + 25 || l.distFromStartM >= hi - 25)
+      .map((l) =>
+        l.distFromStartM >= hi - 25
+          ? { ...l, distFromStartM: Math.max(0, Math.round(l.distFromStartM + deltaDist)) }
+          : l,
+      )
+
+    busLaneSections.value = busLaneSections.value
+      .filter((sec) => sec.endDistM <= lo || sec.startDistM >= hi)
+      .map((sec) =>
+        sec.startDistM >= hi
+          ? {
+              ...sec,
+              startDistM: Math.max(0, Math.round(sec.startDistM + deltaDist)),
+              endDistM: Math.max(0, Math.round(sec.endDistM + deltaDist)),
+            }
+          : sec,
+      )
+
+    customRouteCoords.value = newCoords
+    renderRoute()
+    renderStopsAndCircles()
+    renderTrafficLights()
+    renderUserPins()
+  } finally {
+    isRouting.value = false
+  }
+}
+
+function undoCustomReroute() {
+  const prev = routeHistory.value[routeHistory.value.length - 1]
+  if (!prev) return
+  routeHistory.value = routeHistory.value.slice(0, -1)
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
+  customWaypointsLayerGroup?.clearLayers()
+  customRouteCoords.value = prev.coords
+  stops.value = prev.stops
+  trafficLights.value = prev.trafficLights
+  busLaneSections.value = prev.busLaneSections
+  renderRoute()
+  renderStopsAndCircles()
+  renderTrafficLights()
+  renderUserPins()
+}
+
+function renderNewLineWaypoints() {
+  if (!customWaypointsLayerGroup) return
+  customWaypointsLayerGroup.clearLayers()
+  if (newLineWaypoints.value.length === 0) return
+
+  newLineWaypoints.value.forEach(([lat, lon], idx) => {
+    const wpIcon = L.divIcon({
+      className: 'custom-route-wp-icon',
+      html: `<div style="width:22px;height:22px;border-radius:9999px;background:#f59e0b;color:#0f172a;font-size:11px;font-weight:700;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;cursor:grab;">${idx + 1}</div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+    })
+    const marker = L.marker([lat, lon], {
+      icon: wpIcon,
+      draggable: true,
+    })
+      .bindTooltip(t('tooltipNewLinePoint', { num: idx + 1 }), { direction: 'top', offset: [0, -8] })
+      .addTo(customWaypointsLayerGroup!)
+
+    marker.on('dragend', () => {
+      const pos = marker.getLatLng()
+      newLineWaypoints.value = newLineWaypoints.value.map((wp, i) =>
+        i === idx ? [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))] : wp,
+      )
+      void rebuildNewLine()
+    })
+  })
+}
+
+async function rebuildNewLine() {
+  renderNewLineWaypoints()
+  if (newLineWaypoints.value.length < 2) {
+    customRouteCoords.value = null
+    renderRoute()
+    return
+  }
+  isRouting.value = true
+  try {
+    const snapped = await fetchOsrmRoute(newLineWaypoints.value)
+    customRouteCoords.value = snapped
+    renderRoute()
+    renderStopsAndCircles()
+    renderTrafficLights()
+    renderUserPins()
+  } finally {
+    isRouting.value = false
+  }
+}
+
+function startNewLineMode() {
+  routeEditMode.value = 'new-line'
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
+  if (!isNewLine.value) {
+    preNewLineSnapshot.value = {
+      coords: customRouteCoords.value ? [...customRouteCoords.value] : null,
+      stops: stops.value.map((s) => ({ ...s })),
+      trafficLights: trafficLights.value.map((l) => ({ ...l })),
+      busLaneSections: busLaneSections.value.map((sec) => ({ ...sec })),
+      fullRouteBusLane: fullRouteBusLane.value,
+      activeSaveId: activeSaveId.value,
+    }
+    isNewLine.value = true
+    newLineWaypoints.value = []
+    routeHistory.value = []
+    customRouteCoords.value = null
+    stops.value = []
+    trafficLights.value = []
+    busLaneSections.value = []
+    fullRouteBusLane.value = false
+    activeSaveId.value = null
+    renderRerouteMarker()
+    renderRoute()
+    renderStopsAndCircles()
+    renderTrafficLights()
+    renderUserPins()
+  } else {
+    renderNewLineWaypoints()
+  }
+}
+
+function switchToRerouteMode() {
+  routeEditMode.value = 'reroute'
+  newLineWaypoints.value = []
+  customWaypointsLayerGroup?.clearLayers()
+  if (isNewLine.value && !isCustomRoute.value) {
+    isNewLine.value = false
+    if (preNewLineSnapshot.value) {
+      const snap = preNewLineSnapshot.value
+      preNewLineSnapshot.value = null
+      customRouteCoords.value = snap.coords
+      stops.value = snap.stops
+      trafficLights.value = snap.trafficLights
+      busLaneSections.value = snap.busLaneSections
+      fullRouteBusLane.value = snap.fullRouteBusLane
+      activeSaveId.value = snap.activeSaveId
+    } else if (busLine.value) {
+      customRouteCoords.value = null
+      stops.value = baselineStops.value.map((s) => ({ ...s }))
+      trafficLights.value = (busLine.value.trafficLights ?? []).map((l) => ({ ...l, smart: false }))
+    }
+    renderRoute()
+    renderStopsAndCircles()
+    renderTrafficLights()
+    renderUserPins()
+  }
+  renderRerouteMarker()
+}
+
+function undoNewLineWaypoint() {
+  if (newLineWaypoints.value.length === 0) return
+  newLineWaypoints.value = newLineWaypoints.value.slice(0, -1)
+  void rebuildNewLine()
+}
+
+function resetCustomRoute() {
+  isNewLine.value = false
+  routeEditMode.value = 'reroute'
+  newLineWaypoints.value = []
+  preNewLineSnapshot.value = null
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
+  routeHistory.value = []
+  customRouteCoords.value = null
+  customWaypointsLayerGroup?.clearLayers()
+  if (busLine.value) {
+    stops.value = baselineStops.value.map((s) => ({ ...s }))
+    trafficLights.value = (busLine.value.trafficLights ?? []).map((l) => ({ ...l, smart: false }))
+  }
+  renderRoute()
+  renderStopsAndCircles()
+  renderTrafficLights()
+  renderUserPins()
 }
 
 function removeLaneSection(id: string) {
@@ -749,7 +1075,7 @@ function applyOriginInput() {
   coordError.value = null
   const parsed = parseLatLon(originInput.value)
   if (!parsed) {
-    coordError.value = 'Enter valid Batumi "lat, lon" (e.g. 41.6442, 41.6335)'
+    coordError.value = t('invalidStartCoord')
     return
   }
   originCoord.value = parsed
@@ -761,7 +1087,7 @@ function applyDestInput() {
   coordError.value = null
   const parsed = parseLatLon(destInput.value)
   if (!parsed) {
-    coordError.value = 'Enter valid Batumi "lat, lon" (e.g. 41.6295, 41.6085)'
+    coordError.value = t('invalidEndCoord')
     return
   }
   destCoord.value = parsed
@@ -791,6 +1117,9 @@ interface SavedBusScenario {
   walkRadiusM: 0 | 300 | 500
   originCoord: LatLon
   destCoord: LatLon
+  customRouteCoords?: LatLon[] | null
+  isNewLine?: boolean
+  activeSaveId?: string | null
 }
 
 interface SavedScenarioEntry {
@@ -804,6 +1133,16 @@ const savedScenarios = ref<SavedScenarioEntry[]>([])
 const showSavesPanel = ref(false)
 const newSaveName = ref('')
 const activeSaveId = ref<string | null>(null)
+
+const activeScenarioLabel = computed(() => {
+  if (activeSaveId.value) {
+    const found = savedScenarios.value.find((e) => e.id === activeSaveId.value)
+    if (found) return found.name
+  }
+  if (isNewLine.value) return t('scenarioCustomLine')
+  if (isCustomRoute.value) return t('scenarioCustomRoute')
+  return t('scenarioOriginalLine3')
+})
 
 function loadSavedList() {
   try {
@@ -850,8 +1189,9 @@ function saveNewScenario() {
 function loadSavedScenario(entry: SavedScenarioEntry) {
   applyScenario(entry.data)
   activeSaveId.value = entry.id
+  showSavesPanel.value = false
   try {
-    localStorage.setItem(getStorageKey(), JSON.stringify(entry.data))
+    localStorage.setItem(getStorageKey(), JSON.stringify(getCurrentScenario()))
   } catch {
     // Ignore
   }
@@ -925,11 +1265,20 @@ function getCurrentScenario(): SavedBusScenario {
     walkRadiusM: walkRadiusM.value,
     originCoord: originCoord.value,
     destCoord: destCoord.value,
+    customRouteCoords: customRouteCoords.value,
+    isNewLine: isNewLine.value,
+    activeSaveId: activeSaveId.value,
   }
 }
 
 function applyScenario(s: SavedBusScenario) {
-  if (Array.isArray(s.stops) && s.stops.length > 0) {
+  isNewLine.value = Boolean(s.isNewLine)
+  routeEditMode.value = 'reroute'
+  newLineWaypoints.value = []
+  preNewLineSnapshot.value = null
+  if (isNewLine.value) {
+    stops.value = Array.isArray(s.stops) ? s.stops : []
+  } else if (Array.isArray(s.stops) && s.stops.length > 0) {
     stops.value = s.stops
   }
   if (Array.isArray(s.busLaneSections)) {
@@ -939,7 +1288,9 @@ function applyScenario(s: SavedBusScenario) {
   if (s.busLaneType === 'painted' || s.busLaneType === 'enforced' || s.busLaneType === 'brt') {
     busLaneType.value = s.busLaneType
   }
-  if (Array.isArray(s.trafficLights) && s.trafficLights.length > 0) {
+  if (isNewLine.value) {
+    trafficLights.value = Array.isArray(s.trafficLights) ? s.trafficLights : []
+  } else if (Array.isArray(s.trafficLights) && s.trafficLights.length > 0) {
     trafficLights.value = s.trafficLights
   } else if (Array.isArray(s.smartLightIds)) {
     const smartSet = new Set(s.smartLightIds)
@@ -971,6 +1322,19 @@ function applyScenario(s: SavedBusScenario) {
     destCoord.value = s.destCoord
     destInput.value = `${s.destCoord[0]}, ${s.destCoord[1]}`
   }
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
+  routeHistory.value = []
+  activeSaveId.value =
+    s.activeSaveId && savedScenarios.value.some((e) => e.id === s.activeSaveId)
+      ? s.activeSaveId
+      : null
+  customRouteCoords.value =
+    Array.isArray(s.customRouteCoords) && s.customRouteCoords.length >= 2
+      ? s.customRouteCoords
+      : null
+  renderRerouteMarker()
+  renderRoute()
 }
 
 function resetScenario() {
@@ -986,6 +1350,17 @@ function resetScenario() {
   smartSignalSec.value = 8
   walkRadiusM.value = 300
   activeSaveId.value = null
+  isNewLine.value = false
+  routeEditMode.value = 'reroute'
+  newLineWaypoints.value = []
+  preNewLineSnapshot.value = null
+  pendingRerouteStart.value = null
+  pendingRerouteVias.value = []
+  routeHistory.value = []
+  customRouteCoords.value = null
+  customWaypointsLayerGroup?.clearLayers()
+  renderRerouteMarker()
+  renderRoute()
   localStorage.removeItem(getStorageKey())
   if (window.location.hash.startsWith('#bus?')) {
     history.replaceState(null, '', `${window.location.pathname}${window.location.search}#bus`)
@@ -1015,6 +1390,7 @@ function initMap() {
   stopsLayerGroup = L.layerGroup().addTo(map)
   signalsLayerGroup = L.layerGroup().addTo(map)
   userLayerGroup = L.layerGroup().addTo(map)
+  customWaypointsLayerGroup = L.layerGroup().addTo(map)
 
   map.on('mousemove', (e: L.LeafletMouseEvent) => {
     if (clickMode.value !== 'mark-lane' || !pendingLaneStart.value || !busLine.value || !map) {
@@ -1024,9 +1400,9 @@ function initMap() {
       }
       return
     }
-    const proj = projectPointOntoPolyline([e.latlng.lat, e.latlng.lng], busLine.value.coordinates)
+    const proj = projectPointOntoPolyline([e.latlng.lat, e.latlng.lng], activeCoordinates.value)
     const sliced = slicePolylineByDistance(
-      busLine.value.coordinates,
+      activeCoordinates.value,
       pendingLaneStart.value.distM,
       proj.distFromStartM,
     )
@@ -1064,6 +1440,13 @@ function initMap() {
       addSignalAt(lat, lon)
     } else if (clickMode.value === 'mark-lane') {
       handleMarkLaneClick(lat, lon)
+    } else if (clickMode.value === 'edit-route') {
+      if (routeEditMode.value === 'new-line') {
+        newLineWaypoints.value = [...newLineWaypoints.value, [lat, lon]]
+        void rebuildNewLine()
+      } else {
+        void handleRerouteClick(lat, lon)
+      }
     }
   })
 }
@@ -1128,6 +1511,7 @@ function switchDirection(dir: 'outbound' | 'return') {
   busLaneSections.value = []
   fullRouteBusLane.value = false
   activeSaveId.value = null
+  resetCustomRoute()
   direction.value = dir
   loadBusLine()
 }
@@ -1195,6 +1579,191 @@ async function shareScenarioLink() {
   setFeedback('copied')
 }
 
+function openPrintReport() {
+  const base = baselineSim.value
+  const curr = currentSim.value
+  if (!base || !curr) return
+
+  const dirLabel = direction.value === 'return' ? t('dirReturn') : t('dirOutbound')
+  const modeLabel =
+    speedMode.value === 'rush'
+      ? t('speedModeRush')
+      : speedMode.value === 'freeflow'
+        ? t('speedModeFreeflow')
+        : t('reportModeLive')
+  const routeKind = isNewLine.value
+    ? t('newLine')
+    : isCustomRoute.value
+      ? t('reportRouteRerouted')
+      : t('scenarioOriginalLine3')
+  const laneTypeLabel =
+    busLaneType.value === 'painted'
+      ? t('lanePaintedLabel')
+      : busLaneType.value === 'enforced'
+        ? t('laneEnforcedLabel')
+        : t('laneBrtLabel')
+  const laneInfo =
+    curr.busLaneLengthKm > 0
+      ? `${curr.busLaneLengthKm} ${t('km')} (${laneTypeLabel})`
+      : t('reportNone')
+  const deltaSign = routeDeltaMin.value > 0 ? '+' : ''
+  const dailyHoursSaved = ((Math.abs(routeDeltaMin.value) * 80) / 60).toFixed(1)
+  const impactText =
+    routeDeltaMin.value < 0
+      ? t('reportImpactSaves', {
+          min: Math.abs(routeDeltaMin.value),
+          pct: Math.abs(routeDeltaPct.value),
+          hours: dailyHoursSaved,
+        })
+      : routeDeltaMin.value > 0
+        ? t('reportImpactAdds', {
+            min: routeDeltaMin.value,
+            pct: routeDeltaPct.value,
+          })
+        : t('reportImpactNoChange')
+
+  const fmtDelta = (v: number) => `${v > 0 ? '+' : ''}${v} ${t('reportMinUnit')}`
+  const driveDelta = Number((curr.drivingTimeMin - base.drivingTimeMin).toFixed(1))
+  const dwellDelta = Number((curr.dwellTimeMin - base.dwellTimeMin).toFixed(1))
+  const signalDelta = Number((curr.signalDelayMin - base.signalDelayMin).toFixed(1))
+  const dateLocale = locale.value === 'ka' ? 'ka-GE' : 'en-US'
+  const generatedAt = new Date().toLocaleString(dateLocale, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+
+  const html = `<!doctype html>
+<html lang="${locale.value}">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(t('reportTitle', { scenario: activeScenarioLabel.value }))}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; background: #f8fafc; }
+    .page { max-width: 820px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 32px; }
+    .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
+    .eyebrow { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #0284c7; }
+    h1 { margin: 4px 0 4px; font-size: 22px; }
+    .meta { font-size: 12px; color: #475569; }
+    .btn { background: #0f172a; color: #fff; border: none; border-radius: 8px; padding: 9px 16px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn:hover { background: #1e293b; }
+    .banner { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; border-radius: 10px; padding: 12px 16px; font-size: 13px; margin-bottom: 20px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 22px; }
+    .kpi { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; background: #f8fafc; }
+    .kpi-label { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 600; }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 11px; color: #475569; margin-top: 2px; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #334155; margin: 20px 0 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #e2e8f0; }
+    th { font-size: 11px; text-transform: uppercase; color: #64748b; background: #f8fafc; }
+    .good { color: #059669; font-weight: 600; }
+    .bad { color: #dc2626; font-weight: 600; }
+    .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; display: flex; justify-content: space-between; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .page { border: none; padding: 0; }
+      .no-print { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="top">
+      <div>
+        <div class="eyebrow">${escapeHtml(t('reportEyebrow'))}</div>
+        <h1>${escapeHtml(t('reportHeading', { scenario: activeScenarioLabel.value }))}</h1>
+        <div class="meta">${escapeHtml(t('reportMeta', { dir: dirLabel, mode: modeLabel, date: generatedAt }))}</div>
+      </div>
+      <button class="btn no-print" onclick="window.print()">${escapeHtml(t('reportPrintBtn'))}</button>
+    </div>
+
+    <div class="banner">${impactText}</div>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-label">${escapeHtml(t('reportKpiTotalTripTime'))}</div>
+        <div class="kpi-val">${curr.totalRouteTimeMin} ${escapeHtml(t('reportMinUnit'))}</div>
+        <div class="kpi-sub">${escapeHtml(t('reportBaselineVal', { val: `${base.totalRouteTimeMin} ${t('reportMinUnit')} (${deltaSign}${routeDeltaMin.value} ${t('reportMinUnit')})` }))}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${escapeHtml(t('reportKpiAverageSpeed'))}</div>
+        <div class="kpi-val">${curr.avgSpeedKmh} ${escapeHtml(t('kmh'))}</div>
+        <div class="kpi-sub">${escapeHtml(t('reportBaselineVal', { val: `${base.avgSpeedKmh} ${t('kmh')}` }))}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${escapeHtml(t('reportKpiRouteLength'))}</div>
+        <div class="kpi-val">${curr.totalLengthKm} ${escapeHtml(t('km'))}</div>
+        <div class="kpi-sub">${escapeHtml(t('reportBaselineVal', { val: `${base.totalLengthKm} ${t('km')}` }))}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${escapeHtml(t('reportKpiBusStops'))}</div>
+        <div class="kpi-val">${stops.value.length}</div>
+        <div class="kpi-sub">${escapeHtml(t('reportBaselineStops', { count: baselineStops.value.length, sec: dwellSec.value }))}</div>
+      </div>
+    </div>
+
+    <h2>${escapeHtml(t('reportSectionTimeBreakdown'))}</h2>
+    <table>
+      <thead>
+        <tr><th>${escapeHtml(t('reportColComponent'))}</th><th>${escapeHtml(t('reportColBaseline'))}</th><th>${escapeHtml(t('reportColScenario'))}</th><th>${escapeHtml(t('reportColChange'))}</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>${escapeHtml(t('reportRowDrivingTime'))}</td>
+          <td>${base.drivingTimeMin} ${escapeHtml(t('reportMinUnit'))}</td>
+          <td>${curr.drivingTimeMin} ${escapeHtml(t('reportMinUnit'))}</td>
+          <td class="${driveDelta < 0 ? 'good' : driveDelta > 0 ? 'bad' : ''}">${fmtDelta(driveDelta)}</td>
+        </tr>
+        <tr>
+          <td>${escapeHtml(t('reportRowStopDwell'))}</td>
+          <td>${base.dwellTimeMin} ${escapeHtml(t('reportMinUnit'))}</td>
+          <td>${curr.dwellTimeMin} ${escapeHtml(t('reportMinUnit'))}</td>
+          <td class="${dwellDelta < 0 ? 'good' : dwellDelta > 0 ? 'bad' : ''}">${fmtDelta(dwellDelta)}</td>
+        </tr>
+        <tr>
+          <td>${escapeHtml(t('reportRowSignalDelay'))}</td>
+          <td>${base.signalDelayMin} ${escapeHtml(t('reportMinUnit'))}</td>
+          <td>${curr.signalDelayMin} ${escapeHtml(t('reportMinUnit'))}</td>
+          <td class="${signalDelta < 0 ? 'good' : signalDelta > 0 ? 'bad' : ''}">${fmtDelta(signalDelta)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>${escapeHtml(t('reportSectionInterventions'))}</h2>
+    <table>
+      <tbody>
+        <tr><th>${escapeHtml(t('reportRowRouteGeometry'))}</th><td>${escapeHtml(routeKind)}</td></tr>
+        <tr><th>${escapeHtml(t('reportRowDedicatedBusLane'))}</th><td>${escapeHtml(laneInfo)}</td></tr>
+        <tr><th>${escapeHtml(t('reportRowSmartTsp'))}</th><td>${escapeHtml(t('reportSmartTspDetail', { smart: smartLightsCount.value, total: trafficLights.value.length, smartSec: smartSignalSec.value, normalSec: normalSignalSec.value }))}</td></tr>
+      </tbody>
+    </table>
+
+    <div class="footer">
+      <span>${escapeHtml(t('reportFooterLeft'))}</span>
+      <span>${escapeHtml(t('reportFooterRight'))}</span>
+    </div>
+  </div>
+</body>
+</html>`
+
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  window.open(url, '_blank', 'width=920,height=760')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+watch(locale, () => {
+  renderRoute()
+  renderStopsAndCircles()
+  renderUserPins()
+  renderRerouteMarker()
+  renderNewLineWaypoints()
+})
+
 onMounted(() => {
   loadSavedList()
   initMap()
@@ -1204,6 +1773,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   map?.remove()
   map = null
+  customWaypointsLayerGroup = null
 })
 </script>
 
@@ -1216,7 +1786,7 @@ onBeforeUnmount(() => {
     <div
       :class="[
         'hidden md:flex flex-col items-center gap-2 absolute top-4 left-[372px] z-20 pointer-events-none transition-all',
-        clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal' ? 'right-[320px]' : 'right-4',
+        clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal' || clickMode === 'edit-route' ? 'right-[320px]' : 'right-4',
       ]"
     >
       <div class="pointer-events-auto inline-flex items-center gap-1 p-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-xl border border-slate-700/80 shadow-2xl">
@@ -1231,7 +1801,7 @@ onBeforeUnmount(() => {
           ]"
         >
           <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-          <span>Pin A</span>
+          <span>{{ t('toolPinA') }}</span>
         </button>
 
         <button
@@ -1245,7 +1815,7 @@ onBeforeUnmount(() => {
           ]"
         >
           <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
-          <span>Pin B</span>
+          <span>{{ t('toolPinB') }}</span>
         </button>
 
         <div class="w-px h-5 bg-slate-700/80 mx-0.5"></div>
@@ -1261,7 +1831,7 @@ onBeforeUnmount(() => {
           ]"
         >
           <svg class="w-3.5 h-3.5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="10" rx="2"/><path d="M12 13v8M9 21h6M9 8h6"/></svg>
-          <span>Stop</span>
+          <span>{{ t('toolStop') }}</span>
         </button>
 
         <button
@@ -1275,7 +1845,7 @@ onBeforeUnmount(() => {
           ]"
         >
           <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5M16 5l4 14M12 6v2m0 4v2m0 4v2"/></svg>
-          <span>Bus Lane</span>
+          <span>{{ t('toolBusLane') }}</span>
         </button>
 
         <button
@@ -1289,7 +1859,21 @@ onBeforeUnmount(() => {
           ]"
         >
           <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/></svg>
-          <span>Signal</span>
+          <span>{{ t('toolSignal') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="toggleClickMode('edit-route')"
+          :class="[
+            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+            clickMode === 'edit-route'
+              ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-sm'
+              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+          ]"
+        >
+          <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+          <span>{{ t('toolRoute') }}</span>
         </button>
       </div>
 
@@ -1298,14 +1882,14 @@ onBeforeUnmount(() => {
         v-if="clickMode === 'mark-lane'"
         class="pointer-events-auto inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/92 backdrop-blur-xl border border-emerald-500/40 text-xs text-emerald-300 shadow-xl"
       >
-        <span>{{ pendingLaneStart ? 'Click END point on the route to finish...' : 'Click START point on the route for a bus lane' }}</span>
+        <span>{{ pendingLaneStart ? t('hintLaneEnd') : t('hintLaneStart') }}</span>
         <button
           v-if="pendingLaneStart"
           type="button"
           @click="pendingLaneStart = null"
           class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 cursor-pointer"
         >
-          Cancel
+          {{ t('cancel') }}
         </button>
       </div>
     </div>
@@ -1321,36 +1905,33 @@ onBeforeUnmount(() => {
             class="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition cursor-pointer"
           >
             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-            <span>Map</span>
+            <span>{{ t('busMapBack') }}</span>
           </button>
 
           <div class="flex items-center gap-1">
+            <LanguageSwitcher />
             <button
               type="button"
-              @click="showSavesPanel = !showSavesPanel"
-              :class="[
-                'flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer',
-                showSavesPanel
-                  ? 'bg-emerald-500/25 border-emerald-500/60 text-emerald-200'
-                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300',
-              ]"
+              @click="openPrintReport"
+              :title="t('busReportTitle')"
+              class="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-[11px] font-semibold text-emerald-300 transition cursor-pointer"
             >
-              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
-              <span>{{ saveStatus === 'saved' ? 'Saved' : savedScenarios.length }}</span>
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
+              <span>{{ t('busReport') }}</span>
             </button>
             <button
               type="button"
               @click="shareScenarioLink"
-              title="Copy shareable link"
+              :title="t('busShareTitle')"
               class="flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-[11px] font-semibold text-sky-300 transition cursor-pointer"
             >
               <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-              <span>{{ saveStatus === 'copied' ? 'Copied' : 'Share' }}</span>
+              <span>{{ saveStatus === 'copied' ? t('busCopied') : t('busShare') }}</span>
             </button>
             <button
               type="button"
               @click="resetScenario"
-              title="Reset scenario"
+              :title="t('busResetTitle')"
               class="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300 transition cursor-pointer"
             >
               <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
@@ -1364,7 +1945,7 @@ onBeforeUnmount(() => {
             <span>3</span>
           </span>
           <h1 class="text-sm font-bold text-white truncate">
-            {{ busLine?.name ?? 'Batumi Bus Line 3' }}
+            {{ busLine?.name ?? t('busLine3Title') }}
           </h1>
         </div>
 
@@ -1380,7 +1961,7 @@ onBeforeUnmount(() => {
                 : 'text-slate-400 hover:text-slate-200 border border-transparent',
             ]"
           >
-            Apkhazeti → Kaczynski
+            {{ t('dirOutbound') }}
           </button>
           <button
             type="button"
@@ -1392,23 +1973,54 @@ onBeforeUnmount(() => {
                 : 'text-slate-400 hover:text-slate-200 border border-transparent',
             ]"
           >
-            Kaczynski → Apkhazeti
+            {{ t('dirReturn') }}
           </button>
         </div>
 
-        <p class="text-[11px] text-slate-400 mt-1">
-          {{ currentSim?.totalLengthKm ?? '—' }} km &bull;
-          <span class="text-slate-200 font-semibold">{{ stops.length }}</span> stops
-          <span class="text-slate-500">(base {{ baselineStops.length }})</span>
+        <!-- Active Scenario Selector Bar -->
+        <button
+          type="button"
+          @click="showSavesPanel = !showSavesPanel"
+          :class="[
+            'w-full mt-2 px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] transition cursor-pointer',
+            showSavesPanel
+              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-100'
+              : isCustomRoute || isNewLine
+                ? 'bg-amber-500/10 hover:bg-amber-500/15 border-amber-500/40 text-amber-200'
+                : 'bg-slate-950/80 hover:bg-slate-800/80 border-slate-800 text-slate-200',
+          ]"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <span
+              :class="[
+                'w-2 h-2 rounded-full shrink-0',
+                isCustomRoute || isNewLine ? 'bg-amber-400' : activeSaveId ? 'bg-emerald-400' : 'bg-sky-400',
+              ]"
+            ></span>
+            <span class="truncate font-semibold">{{ activeScenarioLabel }}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0 text-[10px] text-slate-400">
+            <span>{{ saveStatus === 'saved' ? t('savedStatus') : t('savedCount', { count: savedScenarios.length }) }}</span>
+            <svg
+              :class="['w-3.5 h-3.5 transition-transform', showSavesPanel ? 'rotate-180' : '']"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+            ><path d="m6 9 6 6 6-6"/></svg>
+          </div>
+        </button>
+
+        <p class="text-[11px] text-slate-400 mt-1.5">
+          {{ currentSim?.totalLengthKm ?? '—' }} {{ t('km') }} &bull;
+          <span class="text-slate-200 font-semibold">{{ stops.length }}</span> {{ t('stopsCount') }}
+          <span class="text-slate-500">{{ t('baseCount', { count: baselineStops.length }) }}</span>
         </p>
 
         <!-- Global Traffic Condition Switcher -->
         <div class="grid grid-cols-3 gap-1 mt-2.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
           <button
             v-for="m in ([
-              { id: 'live', label: 'Average' },
-              { id: 'rush', label: 'Rush Hour' },
-              { id: 'freeflow', label: 'Off-Peak' },
+              { id: 'live', label: t('speedModeLive') },
+              { id: 'rush', label: t('speedModeRush') },
+              { id: 'freeflow', label: t('speedModeFreeflow') },
             ] as const)"
             :key="m.id"
             type="button"
@@ -1423,34 +2035,41 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Mobile-only tool buttons (hidden on md+ where top floating pill is shown) -->
-        <div class="grid grid-cols-4 gap-1 mt-2.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800 md:hidden">
+        <div class="grid grid-cols-5 gap-1 mt-2.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800 md:hidden">
           <button
             type="button"
             @click="toggleClickMode('pin-start')"
             :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'pin-start' ? 'bg-amber-500/25 text-amber-200' : 'text-slate-400']"
           >
-            Pin A
+            {{ t('toolPinA') }}
           </button>
           <button
             type="button"
             @click="toggleClickMode('pin-end')"
             :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'pin-end' ? 'bg-rose-500/25 text-rose-200' : 'text-slate-400']"
           >
-            Pin B
+            {{ t('toolPinB') }}
           </button>
           <button
             type="button"
             @click="toggleClickMode('add-stop')"
             :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'add-stop' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400']"
           >
-            + Stop
+            {{ t('toolAddStopShort') }}
           </button>
           <button
             type="button"
             @click="toggleClickMode('mark-lane')"
             :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'mark-lane' ? 'bg-emerald-500/25 text-emerald-200' : 'text-slate-400']"
           >
-            + Lane
+            {{ t('toolAddLaneShort') }}
+          </button>
+          <button
+            type="button"
+            @click="toggleClickMode('edit-route')"
+            :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'edit-route' ? 'bg-amber-500/25 text-amber-200' : 'text-slate-400']"
+          >
+            {{ t('toolRoute') }}
           </button>
         </div>
       </div>
@@ -1459,7 +2078,7 @@ onBeforeUnmount(() => {
       <div v-if="showSavesPanel" class="pointer-events-auto bg-slate-900/92 backdrop-blur-xl border border-emerald-500/35 rounded-2xl p-3.5 shadow-2xl space-y-2.5">
         <div class="flex items-center justify-between">
           <span class="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-            Saved Scenarios
+            {{ t('savedScenarios') }}
           </span>
           <button
             type="button"
@@ -1474,22 +2093,46 @@ onBeforeUnmount(() => {
           <input
             v-model="newSaveName"
             type="text"
-            placeholder="Name (e.g. Center Bus Lane + TSP)"
+            :placeholder="t('saveNamePlaceholder')"
             class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-100 focus:outline-none focus:border-emerald-400"
           />
           <button
             type="submit"
             class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold transition cursor-pointer"
           >
-            Save
+            {{ t('save') }}
           </button>
         </form>
 
-        <div v-if="savedScenarios.length === 0" class="text-[11px] text-slate-500 text-center py-2">
-          No saved scenarios yet. Give your setup a name and click Save.
-        </div>
+        <div class="space-y-1.5 max-h-48 overflow-y-auto dark-scroll pr-0.5">
+          <!-- Pinned Default Original Line 3 -->
+          <div
+            :class="[
+              'flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 border text-[11px]',
+              !isCustomRoute && !isNewLine && activeSaveId === null
+                ? 'bg-sky-500/10 border-sky-500/40'
+                : 'bg-slate-950/70 border-slate-800',
+            ]"
+          >
+            <div class="min-w-0">
+              <div class="font-semibold text-sky-200 truncate">{{ t('originalLine3Default') }}</div>
+              <div class="text-[10px] text-slate-400">
+                {{ baselineSim?.totalLengthKm ?? '—' }} {{ t('km') }} &bull; {{ baselineStops.length }} {{ t('stopsCount') }}
+              </div>
+            </div>
+            <button
+              type="button"
+              @click="resetScenario(); showSavesPanel = false"
+              class="px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[10px] font-semibold cursor-pointer shrink-0"
+            >
+              {{ t('load') }}
+            </button>
+          </div>
 
-        <div v-else class="space-y-1.5 max-h-40 overflow-y-auto dark-scroll pr-0.5">
+          <div v-if="savedScenarios.length === 0" class="text-[11px] text-slate-500 text-center py-1.5">
+            {{ t('noSavedScenarios') }}
+          </div>
+
           <div
             v-for="entry in savedScenarios"
             :key="entry.id"
@@ -1503,7 +2146,7 @@ onBeforeUnmount(() => {
             <div class="min-w-0">
               <div class="font-semibold text-slate-100 truncate">{{ entry.name }}</div>
               <div class="text-[10px] text-slate-400">
-                {{ entry.savedAt }} &bull; {{ entry.data.stops.length }} stops
+                {{ entry.savedAt }} &bull; {{ entry.data.stops.length }} {{ t('stopsCount') }}
               </div>
             </div>
 
@@ -1513,20 +2156,20 @@ onBeforeUnmount(() => {
                 @click="loadSavedScenario(entry)"
                 class="px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[10px] font-semibold cursor-pointer"
               >
-                Load
+                {{ t('load') }}
               </button>
               <button
                 type="button"
                 @click="overwriteSavedScenario(entry.id)"
-                title="Overwrite with current edits"
+                :title="t('overwriteTitle')"
                 class="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[10px] cursor-pointer"
               >
-                Update
+                {{ t('update') }}
               </button>
               <button
                 type="button"
                 @click="deleteSavedScenario(entry.id)"
-                title="Delete save"
+                :title="t('deleteSaveTitle')"
                 class="px-1.5 py-1 rounded-md text-slate-400 hover:text-rose-400 text-xs font-bold cursor-pointer"
               >
                 &times;
@@ -1547,7 +2190,7 @@ onBeforeUnmount(() => {
               resultsTab === 'line' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200',
             ]"
           >
-            Full Line ({{ currentSim?.totalLengthKm ?? '—' }} km)
+            {{ t('fullLineTab', { km: currentSim?.totalLengthKm ?? '—' }) }}
           </button>
           <button
             type="button"
@@ -1567,7 +2210,7 @@ onBeforeUnmount(() => {
         <div v-if="resultsTab === 'line' && currentSim && baselineSim" class="space-y-2.5">
           <div class="flex items-center justify-between h-6">
             <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Before vs. After
+              {{ t('beforeVsAfter') }}
             </span>
             <span
               v-if="routeDeltaMin !== 0"
@@ -1578,35 +2221,35 @@ onBeforeUnmount(() => {
                   : 'bg-rose-500/20 text-rose-300 border border-rose-500/40',
               ]"
             >
-              {{ routeDeltaMin > 0 ? '+' : '' }}{{ routeDeltaMin }}m ({{ routeDeltaPct > 0 ? '+' : '' }}{{ routeDeltaPct }}%)
+              {{ routeDeltaMin > 0 ? '+' : '' }}{{ routeDeltaMin }}{{ t('minShort') }} ({{ routeDeltaPct > 0 ? '+' : '' }}{{ routeDeltaPct }}%)
             </span>
             <span
               v-else
               class="h-6 inline-flex items-center px-2.5 rounded-full text-[11px] font-medium bg-slate-950/60 border border-slate-800 text-slate-500"
             >
-              Baseline
+              {{ t('baseline') }}
             </span>
           </div>
 
           <div class="grid grid-cols-[1fr_auto_1fr_1px_1fr] items-center text-center bg-slate-950/75 border border-slate-800/80 rounded-xl px-2 py-2.5">
             <div>
-              <div class="text-[10px] text-slate-400 uppercase">Before</div>
+              <div class="text-[10px] text-slate-400 uppercase">{{ t('before') }}</div>
               <div class="text-base font-bold text-slate-300 font-mono tabular-nums">
-                {{ baselineSim.totalRouteTimeMin }}<span class="text-[10px] font-normal text-slate-500">m</span>
+                {{ baselineSim.totalRouteTimeMin }}<span class="text-[10px] font-normal text-slate-500">{{ t('minShort') }}</span>
               </div>
             </div>
             <span class="text-slate-600 text-xs px-0.5">&rarr;</span>
             <div>
-              <div class="text-[10px] text-slate-400 uppercase">After</div>
+              <div class="text-[10px] text-slate-400 uppercase">{{ t('after') }}</div>
               <div :class="['text-base font-bold font-mono tabular-nums', routeDeltaMin < 0 ? 'text-emerald-300' : routeDeltaMin > 0 ? 'text-rose-300' : 'text-white']">
-                {{ currentSim.totalRouteTimeMin }}<span class="text-[10px] font-normal text-slate-400">m</span>
+                {{ currentSim.totalRouteTimeMin }}<span class="text-[10px] font-normal text-slate-400">{{ t('minShort') }}</span>
               </div>
             </div>
             <div class="h-7 bg-slate-800/90 mx-1"></div>
             <div>
-              <div class="text-[10px] text-slate-400 uppercase">Avg Speed</div>
+              <div class="text-[10px] text-slate-400 uppercase">{{ t('avgSpeed') }}</div>
               <div class="text-base font-bold text-sky-300 font-mono tabular-nums">
-                {{ currentSim.avgSpeedKmh }}<span class="text-[10px] font-normal text-slate-400"> km/h</span>
+                {{ currentSim.avgSpeedKmh }}<span class="text-[10px] font-normal text-slate-400"> {{ t('kmh') }}</span>
               </div>
             </div>
           </div>
@@ -1615,17 +2258,17 @@ onBeforeUnmount(() => {
             <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl px-2.5 py-2.5">
               <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
                 <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5M16 5l4 14M12 6v2m0 4v2m0 4v2"/></svg>
-                <span>Drive</span>
+                <span>{{ t('drive') }}</span>
               </div>
               <div class="text-base font-bold text-white font-mono tabular-nums mt-1">
-                {{ currentSim.drivingTimeMin }}<span class="text-[11px] font-normal text-slate-400">m</span>
+                {{ currentSim.drivingTimeMin }}<span class="text-[11px] font-normal text-slate-400">{{ t('minShort') }}</span>
               </div>
               <div class="h-4 mt-0.5 font-mono tabular-nums">
                 <span
                   v-if="driveDeltaMin !== 0"
                   :class="['text-[11px] font-bold', driveDeltaMin < 0 ? 'text-emerald-300' : 'text-rose-300']"
                 >
-                  {{ driveDeltaMin > 0 ? '+' : '' }}{{ driveDeltaMin }}m
+                  {{ driveDeltaMin > 0 ? '+' : '' }}{{ driveDeltaMin }}{{ t('minShort') }}
                 </span>
                 <span v-else class="text-[10px] text-slate-600">—</span>
               </div>
@@ -1634,17 +2277,17 @@ onBeforeUnmount(() => {
             <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl px-2.5 py-2.5">
               <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
                 <svg class="w-3.5 h-3.5 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="10" rx="2"/><path d="M12 13v8M9 21h6M9 8h6"/></svg>
-                <span>Stops</span>
+                <span>{{ t('stopsLabel') }}</span>
               </div>
               <div class="text-base font-bold text-white font-mono tabular-nums mt-1">
-                {{ currentSim.dwellTimeMin }}<span class="text-[11px] font-normal text-slate-400">m</span>
+                {{ currentSim.dwellTimeMin }}<span class="text-[11px] font-normal text-slate-400">{{ t('minShort') }}</span>
               </div>
               <div class="h-4 mt-0.5 font-mono tabular-nums">
                 <span
                   v-if="stopsDeltaMin !== 0"
                   :class="['text-[11px] font-bold', stopsDeltaMin < 0 ? 'text-emerald-300' : 'text-rose-300']"
                 >
-                  {{ stopsDeltaMin > 0 ? '+' : '' }}{{ stopsDeltaMin }}m
+                  {{ stopsDeltaMin > 0 ? '+' : '' }}{{ stopsDeltaMin }}{{ t('minShort') }}
                 </span>
                 <span v-else class="text-[10px] text-slate-600">—</span>
               </div>
@@ -1653,17 +2296,17 @@ onBeforeUnmount(() => {
             <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl px-2.5 py-2.5">
               <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
                 <svg class="w-3.5 h-3.5 text-rose-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/></svg>
-                <span>Signals</span>
+                <span>{{ t('signalsLabel') }}</span>
               </div>
               <div class="text-base font-bold text-white font-mono tabular-nums mt-1">
-                {{ currentSim.signalDelayMin }}<span class="text-[11px] font-normal text-slate-400">m</span>
+                {{ currentSim.signalDelayMin }}<span class="text-[11px] font-normal text-slate-400">{{ t('minShort') }}</span>
               </div>
               <div class="h-4 mt-0.5 font-mono tabular-nums">
                 <span
                   v-if="signalsDeltaMin !== 0"
                   :class="['text-[11px] font-bold', signalsDeltaMin < 0 ? 'text-emerald-300' : 'text-rose-300']"
                 >
-                  {{ signalsDeltaMin > 0 ? '+' : '' }}{{ signalsDeltaMin }}m
+                  {{ signalsDeltaMin > 0 ? '+' : '' }}{{ signalsDeltaMin }}{{ t('minShort') }}
                 </span>
                 <span v-else class="text-[10px] text-slate-600">—</span>
               </div>
@@ -1674,32 +2317,32 @@ onBeforeUnmount(() => {
         <!-- Tab 2: Start (A) -> End (B) Door-to-Door Trip -->
         <div v-if="resultsTab === 'trip'" class="space-y-2">
           <form @submit.prevent="applyOriginInput" class="flex items-center gap-1.5">
-            <span class="w-5 h-5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 flex items-center justify-center shrink-0" title="Start (A)">
+            <span class="w-5 h-5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 flex items-center justify-center shrink-0" :title="t('toolPinA')">
               <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
             </span>
             <input
               v-model="originInput"
               type="text"
-              placeholder="Start lat, lon"
+              :placeholder="t('startLatLonPlaceholder')"
               class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-amber-400"
             />
             <button type="submit" class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-semibold cursor-pointer">
-              Go
+              {{ t('go') }}
             </button>
           </form>
 
           <form @submit.prevent="applyDestInput" class="flex items-center gap-1.5">
-            <span class="w-5 h-5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 flex items-center justify-center shrink-0" title="End (B)">
+            <span class="w-5 h-5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 flex items-center justify-center shrink-0" :title="t('toolPinB')">
               <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
             </span>
             <input
               v-model="destInput"
               type="text"
-              placeholder="End lat, lon"
+              :placeholder="t('endLatLonPlaceholder')"
               class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-rose-400"
             />
             <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[11px] font-semibold cursor-pointer">
-              Go
+              {{ t('go') }}
             </button>
           </form>
 
@@ -1707,41 +2350,41 @@ onBeforeUnmount(() => {
 
           <div v-if="currentTrip && baselineTrip" class="bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 space-y-2 text-[11px]">
             <div class="flex justify-between gap-2 text-slate-400 text-[10px]">
-              <span class="truncate">Board: <strong class="text-slate-200">{{ currentTrip.boardStop.name }}</strong></span>
-              <span class="truncate">Alight: <strong class="text-slate-200">{{ currentTrip.alightStop.name }}</strong></span>
+              <span class="truncate">{{ t('boardLabel') }} <strong class="text-slate-200">{{ currentTrip.boardStop.name }}</strong></span>
+              <span class="truncate">{{ t('alightLabel') }} <strong class="text-slate-200">{{ currentTrip.alightStop.name }}</strong></span>
             </div>
 
             <div class="grid grid-cols-4 gap-1 text-center pt-1.5 border-t border-slate-800 text-[10px] text-slate-400 uppercase">
-              <div class="text-left">Metric</div>
-              <div>Before</div>
-              <div>After</div>
-              <div>Diff</div>
+              <div class="text-left">{{ t('metricCol') }}</div>
+              <div>{{ t('before') }}</div>
+              <div>{{ t('after') }}</div>
+              <div>{{ t('diffCol') }}</div>
             </div>
 
             <div class="grid grid-cols-4 gap-1 text-center items-center font-mono">
-              <div class="text-left font-sans text-amber-300">Walk A+B</div>
-              <div class="text-slate-300">{{ baselineTrip.totalWalkMin }}m</div>
-              <div class="text-white font-semibold">{{ currentTrip.totalWalkMin }}m</div>
+              <div class="text-left font-sans text-amber-300">{{ t('walkAB') }}</div>
+              <div class="text-slate-300">{{ baselineTrip.totalWalkMin }}{{ t('minShort') }}</div>
+              <div class="text-white font-semibold">{{ currentTrip.totalWalkMin }}{{ t('minShort') }}</div>
               <div :class="tripWalkDeltaMin > 0 ? 'text-rose-300' : tripWalkDeltaMin < 0 ? 'text-emerald-300' : 'text-slate-500'">
-                {{ tripWalkDeltaMin > 0 ? '+' : '' }}{{ tripWalkDeltaMin }}m
+                {{ tripWalkDeltaMin > 0 ? '+' : '' }}{{ tripWalkDeltaMin }}{{ t('minShort') }}
               </div>
             </div>
 
             <div class="grid grid-cols-4 gap-1 text-center items-center font-mono">
-              <div class="text-left font-sans text-sky-300">Bus Ride</div>
-              <div class="text-slate-300">{{ baselineTrip.busRideMin }}m</div>
-              <div class="text-white font-semibold">{{ currentTrip.busRideMin }}m</div>
+              <div class="text-left font-sans text-sky-300">{{ t('busRide') }}</div>
+              <div class="text-slate-300">{{ baselineTrip.busRideMin }}{{ t('minShort') }}</div>
+              <div class="text-white font-semibold">{{ currentTrip.busRideMin }}{{ t('minShort') }}</div>
               <div :class="tripBusDeltaMin > 0 ? 'text-rose-300' : tripBusDeltaMin < 0 ? 'text-emerald-300' : 'text-slate-500'">
-                {{ tripBusDeltaMin > 0 ? '+' : '' }}{{ tripBusDeltaMin }}m
+                {{ tripBusDeltaMin > 0 ? '+' : '' }}{{ tripBusDeltaMin }}{{ t('minShort') }}
               </div>
             </div>
 
             <div class="grid grid-cols-4 gap-1 text-center items-center font-mono pt-1.5 border-t border-slate-800 font-bold">
-              <div class="text-left font-sans text-white">Total</div>
-              <div class="text-slate-300">{{ baselineTrip.totalTripMin }}m</div>
-              <div class="text-white text-sm">{{ currentTrip.totalTripMin }}m</div>
+              <div class="text-left font-sans text-white">{{ t('totalLabel') }}</div>
+              <div class="text-slate-300">{{ baselineTrip.totalTripMin }}{{ t('minShort') }}</div>
+              <div class="text-white text-sm">{{ currentTrip.totalTripMin }}{{ t('minShort') }}</div>
               <div :class="tripTotalDeltaMin > 0 ? 'text-rose-300' : tripTotalDeltaMin < 0 ? 'text-emerald-300' : 'text-slate-500'">
-                {{ tripTotalDeltaMin > 0 ? '+' : '' }}{{ tripTotalDeltaMin }}m
+                {{ tripTotalDeltaMin > 0 ? '+' : '' }}{{ tripTotalDeltaMin }}{{ t('minShort') }}
               </div>
             </div>
           </div>
@@ -1749,24 +2392,25 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Floating Top-Right Tool Inspector (only shown when Stop, Bus Lane, or Signal is active) -->
+    <!-- Floating Top-Right Tool Inspector (only shown when Stop, Bus Lane, Signal, or Route is active) -->
     <div
-      v-if="clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal'"
+      v-if="clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal' || clickMode === 'edit-route'"
       class="absolute top-4 right-4 z-20 w-[300px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto dark-scroll pointer-events-auto bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl p-3.5 shadow-2xl space-y-3"
     >
       <div class="flex items-center justify-between pb-2 border-b border-slate-800">
         <div class="flex items-center gap-1.5 text-xs font-bold">
           <svg v-if="clickMode === 'add-stop'" class="w-3.5 h-3.5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="10" rx="2"/><path d="M12 13v8M9 21h6M9 8h6"/></svg>
           <svg v-else-if="clickMode === 'mark-lane'" class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5M16 5l4 14M12 6v2m0 4v2m0 4v2"/></svg>
+          <svg v-else-if="clickMode === 'edit-route'" class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
           <svg v-else class="w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="17" r="1.5"/></svg>
-          <span :class="clickMode === 'add-stop' ? 'text-sky-300' : clickMode === 'mark-lane' ? 'text-emerald-300' : 'text-violet-300'">
-            {{ clickMode === 'add-stop' ? 'Bus Stops' : clickMode === 'mark-lane' ? 'Bus Lanes' : 'Traffic Signals' }}
+          <span :class="clickMode === 'add-stop' ? 'text-sky-300' : clickMode === 'mark-lane' ? 'text-emerald-300' : clickMode === 'edit-route' ? 'text-amber-300' : 'text-violet-300'">
+            {{ clickMode === 'add-stop' ? t('inspectorStops') : clickMode === 'mark-lane' ? t('inspectorLanes') : clickMode === 'edit-route' ? t('inspectorRoute') : t('inspectorSignals') }}
           </span>
         </div>
         <button
           type="button"
           @click="toggleClickMode(clickMode)"
-          title="Close tool"
+          :title="t('closeTool')"
           class="text-slate-400 hover:text-white text-sm leading-none px-1.5 py-0.5 rounded hover:bg-slate-800 cursor-pointer"
         >
           &times;
@@ -1786,7 +2430,7 @@ onBeforeUnmount(() => {
                   class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold text-sky-300 focus:outline-none focus:border-sky-400"
                 />
                 <div class="text-[10px] text-slate-400 mt-0.5">
-                  Route km {{ (selectedStop.distFromStartM / 1000).toFixed(2) }} km
+                  {{ t('routeKmLabel', { km: (selectedStop.distFromStartM / 1000).toFixed(2) }) }}
                 </div>
               </div>
               <button
@@ -1794,19 +2438,19 @@ onBeforeUnmount(() => {
                 @click="selectedStopId = null"
                 class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-200 shrink-0 cursor-pointer"
               >
-                &larr; General
+                {{ t('backToGeneral') }}
               </button>
             </div>
 
             <div>
               <div class="flex items-center justify-between text-[11px] mb-1">
-                <span class="text-slate-300">Stop Dwell Time</span>
+                <span class="text-slate-300">{{ t('stopDwellTime') }}</span>
                 <div class="flex items-center gap-1.5">
                   <span class="font-mono text-sky-300 font-semibold">
-                    {{ selectedStop.dwellSec ?? dwellSec }}s
+                    {{ selectedStop.dwellSec ?? dwellSec }}{{ t('secShort') }}
                   </span>
                   <span class="text-[10px] text-slate-500">
-                    ({{ selectedStop.dwellSec !== undefined ? 'custom' : 'default' }})
+                    ({{ selectedStop.dwellSec !== undefined ? t('customLabel') : t('defaultLabel') }})
                   </span>
                   <button
                     v-if="selectedStop.dwellSec !== undefined"
@@ -1814,7 +2458,7 @@ onBeforeUnmount(() => {
                     @click="clearSelectedStopDwell"
                     class="text-[10px] text-sky-400 hover:underline cursor-pointer"
                   >
-                    Reset
+                    {{ t('reset') }}
                   </button>
                 </div>
               </div>
@@ -1830,13 +2474,13 @@ onBeforeUnmount(() => {
             </div>
 
             <div>
-              <label class="text-[11px] text-slate-300 block mb-1.5">Walk Coverage Circle</label>
+              <label class="text-[11px] text-slate-300 block mb-1.5">{{ t('walkCoverageCircle') }}</label>
               <div class="grid grid-cols-3 gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
                 <button
                   v-for="opt in ([
-                    { val: 300, label: '300m (~4m)' },
-                    { val: 500, label: '500m (~6m)' },
-                    { val: 0, label: 'Off' },
+                    { val: 300, label: t('walk300') },
+                    { val: 500, label: t('walk500') },
+                    { val: 0, label: t('walkOff') },
                   ] as const)"
                   :key="opt.val"
                   type="button"
@@ -1857,7 +2501,7 @@ onBeforeUnmount(() => {
               @click="removeSelectedStop"
               class="w-full py-1.5 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[11px] font-semibold transition cursor-pointer disabled:opacity-40"
             >
-              Remove This Stop
+              {{ t('removeThisStop') }}
             </button>
           </template>
 
@@ -1865,8 +2509,8 @@ onBeforeUnmount(() => {
           <template v-else>
             <div>
               <div class="flex justify-between text-[11px] mb-1">
-                <span class="text-slate-300">Stop Dwell Time</span>
-                <span class="font-mono text-slate-200 font-semibold">{{ dwellSec }}s / stop</span>
+                <span class="text-slate-300">{{ t('stopDwellTime') }}</span>
+                <span class="font-mono text-slate-200 font-semibold">{{ t('secPerStop', { sec: dwellSec }) }}</span>
               </div>
               <input
                 v-model.number="dwellSec"
@@ -1879,13 +2523,13 @@ onBeforeUnmount(() => {
             </div>
 
             <div>
-              <label class="text-[11px] text-slate-300 block mb-1.5">Walk Coverage Circles</label>
+              <label class="text-[11px] text-slate-300 block mb-1.5">{{ t('walkCoverageCircles') }}</label>
               <div class="grid grid-cols-3 gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
                 <button
                   v-for="opt in ([
-                    { val: 300, label: '300m (~4m)' },
-                    { val: 500, label: '500m (~6m)' },
-                    { val: 0, label: 'Off' },
+                    { val: 300, label: t('walk300') },
+                    { val: 500, label: t('walk500') },
+                    { val: 0, label: t('walkOff') },
                   ] as const)"
                   :key="opt.val"
                   type="button"
@@ -1905,7 +2549,7 @@ onBeforeUnmount(() => {
         <!-- Inspector 2: Bus Lanes -->
         <div v-if="clickMode === 'mark-lane'" class="space-y-2.5">
           <div class="flex items-center justify-between">
-            <span class="text-[11px] text-slate-300 font-medium">Full-Line Bus Lane</span>
+            <span class="text-[11px] text-slate-300 font-medium">{{ t('fullLineBusLane') }}</span>
             <button
               type="button"
               role="switch"
@@ -1914,7 +2558,7 @@ onBeforeUnmount(() => {
               class="inline-flex items-center gap-2 cursor-pointer"
             >
               <span :class="['text-[11px] font-semibold', fullRouteBusLane ? 'text-emerald-300' : 'text-slate-400']">
-                {{ fullRouteBusLane ? 'ON' : 'OFF' }}
+                {{ fullRouteBusLane ? t('onLabel') : t('offLabel') }}
               </span>
               <span
                 :class="[
@@ -1938,23 +2582,25 @@ onBeforeUnmount(() => {
                 busLaneType === key ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-slate-400 hover:text-slate-200',
               ]"
             >
-              {{ info.shortLabel }}
+              {{ key === 'painted' ? t('lanePaintedShort') : key === 'enforced' ? t('laneEnforcedShort') : t('laneBrtShort') }}
             </button>
           </div>
           <div class="text-[10px] text-slate-400">
-            {{ BUS_LANE_BENCHMARKS[busLaneType].cities }} &bull; {{ BUS_LANE_BENCHMARKS[busLaneType].gainNote }}
+            {{ busLaneType === 'painted' ? t('lanePaintedCities') : busLaneType === 'enforced' ? t('laneEnforcedCities') : t('laneBrtCities') }}
+            &bull;
+            {{ busLaneType === 'painted' ? t('lanePaintedNote') : busLaneType === 'enforced' ? t('laneEnforcedNote') : t('laneBrtNote') }}
           </div>
 
           <div v-if="busLaneSections.length > 0 && !fullRouteBusLane" class="space-y-1 pt-1 border-t border-slate-800/80">
             <div class="flex items-center justify-between text-[10px] text-slate-400">
-              <span>Marked Sections ({{ busLaneSections.length }})</span>
+              <span>{{ t('markedSections', { count: busLaneSections.length }) }}</span>
               <button
                 v-if="busLaneSections.length > 1"
                 type="button"
                 @click="busLaneSections = []"
                 class="text-slate-400 hover:text-rose-400 cursor-pointer"
               >
-                Clear all
+                {{ t('clearAll') }}
               </button>
             </div>
             <div class="space-y-1 max-h-32 overflow-y-auto dark-scroll pr-0.5">
@@ -1964,7 +2610,7 @@ onBeforeUnmount(() => {
                 class="flex items-center justify-between text-[11px] bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1"
               >
                 <span class="text-emerald-300 font-mono">
-                  Section {{ idx + 1 }}: {{ (sec.startDistM / 1000).toFixed(2) }}–{{ (sec.endDistM / 1000).toFixed(2) }} km
+                  {{ t('sectionLabel', { num: idx + 1, start: (sec.startDistM / 1000).toFixed(2), end: (sec.endDistM / 1000).toFixed(2) }) }}
                 </span>
                 <button
                   type="button"
@@ -1978,15 +2624,15 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-else-if="!fullRouteBusLane" class="text-[10px] text-slate-500 pt-1 border-t border-slate-800/80">
-            Use <strong>+ Bus Lane</strong> at the top to mark sections, or drag the green endpoint handles to extend/merge.
+            {{ t('laneHelpPrefix') }} <strong>{{ t('laneHelpStrong') }}</strong> {{ t('laneHelpSuffix') }}
           </p>
 
           <div
             v-if="currentSim && currentSim.busLaneLengthKm > 0"
             class="flex items-center justify-between text-[11px] bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 text-emerald-300"
           >
-            <span>Coverage: <strong>{{ currentSim.busLaneLengthKm }}</strong> / {{ currentSim.totalLengthKm }} km</span>
-            <span v-if="minSavedPerKm !== null"><strong>{{ minSavedPerKm }}m</strong> saved/km</span>
+            <span>{{ t('coverageLabel') }} <strong>{{ currentSim.busLaneLengthKm }}</strong> / {{ currentSim.totalLengthKm }} {{ t('km') }}</span>
+            <span v-if="minSavedPerKm !== null"><strong>{{ minSavedPerKm }}{{ t('minShort') }}</strong> {{ t('savedPerKm') }}</span>
           </div>
         </div>
 
@@ -1998,7 +2644,7 @@ onBeforeUnmount(() => {
               <div class="min-w-0">
                 <div class="text-[11px] font-bold text-sky-300 truncate">{{ selectedLight.name }}</div>
                 <div class="text-[10px] text-slate-400">
-                  Route km {{ (selectedLight.distFromStartM / 1000).toFixed(2) }} km
+                  {{ t('routeKmLabel', { km: (selectedLight.distFromStartM / 1000).toFixed(2) }) }}
                 </div>
               </div>
               <button
@@ -2006,15 +2652,15 @@ onBeforeUnmount(() => {
                 @click="selectedLightId = null"
                 class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-200 shrink-0 cursor-pointer"
               >
-                &larr; General
+                {{ t('backToGeneral') }}
               </button>
             </div>
 
             <div class="flex items-center justify-between">
               <div>
-                <div class="text-[11px] text-slate-200 font-semibold">Smart TSP on this light</div>
+                <div class="text-[11px] text-slate-200 font-semibold">{{ t('smartTspLight') }}</div>
                 <div class="text-[10px] text-slate-400">
-                  {{ selectedLight.smart ? `Prioritized (${smartSignalSec}s delay)` : 'Standard signal timing' }}
+                  {{ selectedLight.smart ? t('prioritizedDelay', { sec: smartSignalSec }) : t('standardSignalTiming') }}
                 </div>
               </div>
               <button
@@ -2025,7 +2671,7 @@ onBeforeUnmount(() => {
                 class="inline-flex items-center gap-2 cursor-pointer"
               >
                 <span :class="['text-[11px] font-semibold', selectedLight.smart ? 'text-violet-300' : 'text-slate-400']">
-                  {{ selectedLight.smart ? 'ON' : 'OFF' }}
+                  {{ selectedLight.smart ? t('onLabel') : t('offLabel') }}
                 </span>
                 <span
                   :class="[
@@ -2040,13 +2686,13 @@ onBeforeUnmount(() => {
 
             <div>
               <div class="flex items-center justify-between text-[11px] mb-1">
-                <span class="text-slate-300">Red Light Delay</span>
+                <span class="text-slate-300">{{ t('redLightDelay') }}</span>
                 <div class="flex items-center gap-1.5">
                   <span class="font-mono text-rose-300 font-semibold">
-                    {{ selectedLight.delaySec ?? normalSignalSec }}s
+                    {{ selectedLight.delaySec ?? normalSignalSec }}{{ t('secShort') }}
                   </span>
                   <span class="text-[10px] text-slate-500">
-                    ({{ selectedLight.delaySec !== undefined ? 'custom' : 'default' }})
+                    ({{ selectedLight.delaySec !== undefined ? t('customLabel') : t('defaultLabel') }})
                   </span>
                   <button
                     v-if="selectedLight.delaySec !== undefined"
@@ -2054,7 +2700,7 @@ onBeforeUnmount(() => {
                     @click="clearSelectedLightDelay"
                     class="text-[10px] text-sky-400 hover:underline cursor-pointer"
                   >
-                    Reset
+                    {{ t('reset') }}
                   </button>
                 </div>
               </div>
@@ -2074,7 +2720,7 @@ onBeforeUnmount(() => {
               @click="removeSelectedLight"
               class="w-full py-1.5 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[11px] font-semibold transition cursor-pointer"
             >
-              Remove This Light
+              {{ t('removeThisLight') }}
             </button>
           </template>
 
@@ -2082,9 +2728,9 @@ onBeforeUnmount(() => {
           <template v-else>
             <div class="flex items-center justify-between">
               <div>
-                <div class="text-[11px] text-slate-200 font-semibold">Smart Traffic Lights (TSP)</div>
+                <div class="text-[11px] text-slate-200 font-semibold">{{ t('smartTrafficLightsTsp') }}</div>
                 <div class="text-[10px] text-slate-400">
-                  {{ smartLightsCount }} / {{ trafficLights.length }} signals prioritized
+                  {{ t('signalsPrioritizedCount', { smart: smartLightsCount, total: trafficLights.length }) }}
                 </div>
               </div>
               <button
@@ -2095,7 +2741,7 @@ onBeforeUnmount(() => {
                 class="inline-flex items-center gap-2 cursor-pointer"
               >
                 <span :class="['text-[11px] font-semibold', allSmartLights ? 'text-violet-300' : 'text-slate-400']">
-                  {{ allSmartLights ? 'ALL ON' : 'OFF' }}
+                  {{ allSmartLights ? t('allOnLabel') : t('offLabel') }}
                 </span>
                 <span
                   :class="[
@@ -2118,8 +2764,8 @@ onBeforeUnmount(() => {
             <div class="space-y-2">
               <div>
                 <div class="flex justify-between text-[11px] mb-1">
-                  <span class="text-slate-300">Normal Red Light Delay</span>
-                  <span class="font-mono text-rose-300 font-semibold">{{ normalSignalSec }}s / light</span>
+                  <span class="text-slate-300">{{ t('normalRedLightDelay') }}</span>
+                  <span class="font-mono text-rose-300 font-semibold">{{ t('secPerLight', { sec: normalSignalSec }) }}</span>
                 </div>
                 <input
                   v-model.number="normalSignalSec"
@@ -2133,8 +2779,8 @@ onBeforeUnmount(() => {
 
               <div>
                 <div class="flex justify-between text-[11px] mb-1">
-                  <span class="text-slate-300">Smart TSP Delay</span>
-                  <span class="font-mono text-violet-300 font-semibold">{{ smartSignalSec }}s / light</span>
+                  <span class="text-slate-300">{{ t('smartTspDelay') }}</span>
+                  <span class="font-mono text-violet-300 font-semibold">{{ t('secPerLight', { sec: smartSignalSec }) }}</span>
                 </div>
                 <input
                   v-model.number="smartSignalSec"
@@ -2149,11 +2795,11 @@ onBeforeUnmount(() => {
 
             <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2 text-[11px] text-slate-400">
               <div class="flex justify-between">
-                <span>Active Bus Stops:</span>
-                <span class="text-slate-200 font-semibold">{{ stops.length }} (baseline {{ baselineStops.length }})</span>
+                <span>{{ t('activeBusStops') }}</span>
+                <span class="text-slate-200 font-semibold">{{ t('baselineCountInline', { count: stops.length, base: baselineStops.length }) }}</span>
               </div>
               <p class="text-[10px] text-slate-500">
-                Click any traffic light on the map to edit its timing, drag to move, or right-click to remove.
+                {{ t('signalMapHint') }}
               </p>
               <button
                 type="button"
@@ -2163,30 +2809,119 @@ onBeforeUnmount(() => {
               >
                 {{
                   defaultSignalsStatus === 'saving'
-                    ? 'Saving...'
+                    ? t('saving')
                     : defaultSignalsStatus === 'saved'
-                      ? 'Saved to bus-line-3.json ✓'
+                      ? t('savedToJson')
                       : defaultSignalsStatus === 'error'
-                        ? 'Save failed'
-                        : `Save ${trafficLights.length} Lights as Permanent Default`
+                        ? t('saveFailed')
+                        : t('saveLightsDefault', { count: trafficLights.length })
                 }}
               </button>
             </div>
           </template>
         </div>
+
+      <!-- Inspector 4: Route Editor -->
+      <div v-if="clickMode === 'edit-route'" class="space-y-3">
+        <div class="grid grid-cols-2 gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+          <button
+            type="button"
+            @click="switchToRerouteMode"
+            :class="[
+              'py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer',
+              routeEditMode === 'reroute'
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent',
+            ]"
+          >
+            {{ t('rerouteSection') }}
+          </button>
+          <button
+            type="button"
+            @click="startNewLineMode"
+            :class="[
+              'py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer',
+              routeEditMode === 'new-line'
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent',
+            ]"
+          >
+            {{ t('newLine') }}
+          </button>
+        </div>
+
+        <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-amber-200/90 leading-relaxed">
+          <template v-if="routeEditMode === 'new-line'">
+            {{
+              isRouting
+                ? t('snappingNewLine')
+                : newLineWaypoints.length < 2
+                  ? t('newLineHintInitial')
+                  : t('newLineHintExtend')
+            }}
+          </template>
+          <template v-else>
+            {{
+              isRouting
+                ? t('connectingRoute')
+                : pendingRerouteStart
+                  ? pendingRerouteVias.length > 0
+                    ? t('rerouteDetouring', { count: pendingRerouteVias.length })
+                    : t('rerouteClickSideStreet')
+                  : t('rerouteClickStart')
+            }}
+          </template>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-if="routeEditMode === 'reroute' && pendingRerouteStart"
+            type="button"
+            @click="pendingRerouteStart = null; pendingRerouteVias = []; renderRerouteMarker()"
+            class="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 cursor-pointer"
+          >
+            {{ t('cancel') }}
+          </button>
+          <button
+            v-if="routeEditMode === 'reroute' && routeHistory.length > 0"
+            type="button"
+            @click="undoCustomReroute"
+            class="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 cursor-pointer"
+          >
+            {{ t('undo') }}
+          </button>
+          <button
+            v-if="routeEditMode === 'new-line' && newLineWaypoints.length > 0"
+            type="button"
+            @click="undoNewLineWaypoint"
+            class="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 cursor-pointer"
+          >
+            {{ t('undoPoint') }}
+          </button>
+        </div>
+
+        <button
+          v-if="isCustomRoute || isNewLine || pendingRerouteStart"
+          type="button"
+          @click="resetCustomRoute"
+          class="w-full py-1.5 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[11px] font-semibold transition cursor-pointer"
+        >
+          {{ isNewLine ? t('backToLine3') : t('resetToLine3') }}
+        </button>
       </div>
+    </div>
 
     <!-- Minimal Floating Map Legend (Bottom Center-Right) -->
     <div class="hidden md:flex items-center gap-4 absolute bottom-4 left-[372px] z-20 px-3.5 py-2 rounded-full bg-slate-900/88 backdrop-blur-xl border border-slate-800 text-[11px] text-slate-300 shadow-xl pointer-events-auto">
-      <span class="flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-sky-400"></span>Route</span>
-      <span class="flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-emerald-400"></span>Bus Lane</span>
+      <span class="flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-sky-400"></span>{{ t('legendRoute') }}</span>
+      <span class="flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-emerald-400"></span>{{ t('legendBusLane') }}</span>
       <span class="flex items-center gap-1.5">
         <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/></svg>
-        Signal
+        {{ t('legendSignal') }}
       </span>
       <span class="flex items-center gap-1.5">
         <svg class="w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="17" r="1.5" fill="currentColor"/></svg>
-        Smart TSP
+        {{ t('legendSmartTsp') }}
       </span>
     </div>
 
@@ -2195,7 +2930,7 @@ onBeforeUnmount(() => {
       v-if="loading"
       class="absolute top-4 right-4 z-30 bg-slate-900/90 border border-slate-700 rounded-xl px-4 py-2 text-xs text-slate-200 shadow-xl"
     >
-      Loading Bus Line 3 route &amp; stops...
+      {{ t('loadingBusLine3') }}
     </div>
     <div
       v-if="error"

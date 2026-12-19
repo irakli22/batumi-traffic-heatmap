@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import LanguageSwitcher from './LanguageSwitcher.vue'
+import { useI18n } from '../i18n'
 import type {
   Corridor,
   Granularity,
   AnalyticsHistoryResponse,
   PeriodComparisonResponse,
 } from '../types'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   corridors: Corridor[]
@@ -366,46 +370,49 @@ onMounted(() => {
             class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
           >
             <span>←</span>
-            <span>Live Heatmap</span>
+            <span>{{ t('liveHeatmapBack') }}</span>
           </button>
           <div>
             <h1 class="text-lg font-bold text-white tracking-tight">
-              Batumi Historical Traffic &amp; Reconstruction Analytics
+              {{ t('analyticsTitle') }}
             </h1>
             <p class="text-xs text-slate-400">
-              Separates <span class="text-emerald-300 font-semibold">Daytime (07:00–22:00)</span> &amp;
-              <span class="text-amber-300 font-semibold">Peak Rush (08:00–10:00, 17:00–19:30)</span> from
-              <span class="text-indigo-300 font-semibold">Nighttime (22:00–07:00)</span> so empty night roads don't skew averages
+              {{ t('analyticsSubtitle1') }} <span class="text-emerald-300 font-semibold">{{ t('analyticsSubtitleDaytime') }}</span> {{ t('analyticsSubtitle2') }}
+              <span class="text-amber-300 font-semibold">{{ t('analyticsSubtitlePeak') }}</span> {{ t('analyticsSubtitle3') }}
+              <span class="text-indigo-300 font-semibold">{{ t('analyticsSubtitleNight') }}</span> {{ t('analyticsSubtitle4') }}
             </p>
           </div>
         </div>
 
-        <!-- Mode Switcher -->
-        <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
-          <button
-            type="button"
-            @click="activeTab = 'explorer'"
-            :class="[
-              'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
-              activeTab === 'explorer'
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                : 'text-slate-400 hover:text-white',
-            ]"
-          >
-            📅 Daily / Monthly / Yearly Data
-          </button>
-          <button
-            type="button"
-            @click="activeTab = 'reconstruction'"
-            :class="[
-              'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
-              activeTab === 'reconstruction'
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                : 'text-slate-400 hover:text-white',
-            ]"
-          >
-            🚧 Before vs. After Reconstruction
-          </button>
+        <!-- Mode Switcher & Language Switcher -->
+        <div class="flex items-center gap-2.5">
+          <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
+            <button
+              type="button"
+              @click="activeTab = 'explorer'"
+              :class="[
+                'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
+                activeTab === 'explorer'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-white',
+              ]"
+            >
+              {{ t('tabExplorer') }}
+            </button>
+            <button
+              type="button"
+              @click="activeTab = 'reconstruction'"
+              :class="[
+                'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
+                activeTab === 'reconstruction'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'text-slate-400 hover:text-white',
+              ]"
+            >
+              {{ t('tabReconstruction') }}
+            </button>
+          </div>
+          <LanguageSwitcher />
         </div>
       </div>
     </header>
@@ -418,7 +425,7 @@ onMounted(() => {
           <div class="flex flex-wrap items-end gap-4">
             <!-- Granularity -->
             <div>
-              <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">Aggregation</label>
+              <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">{{ t('aggregationLabel') }}</label>
               <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
                 <button
                   v-for="g in (['day', 'month', 'year'] as Granularity[])"
@@ -426,23 +433,23 @@ onMounted(() => {
                   type="button"
                   @click="granularity = g"
                   :class="[
-                    'px-3 py-1 rounded-lg text-xs font-semibold capitalize transition cursor-pointer',
+                    'px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer',
                     granularity === g ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200',
                   ]"
                 >
-                  {{ g === 'day' ? 'By Day' : g === 'month' ? 'By Month' : 'By Year' }}
+                  {{ g === 'day' ? t('byDay') : g === 'month' ? t('byMonth') : t('byYear') }}
                 </button>
               </div>
             </div>
 
             <!-- Corridor Picker -->
             <div>
-              <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">Street / Corridor</label>
+              <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">{{ t('streetCorridorLabel') }}</label>
               <select
                 v-model="selectedCorridorId"
                 class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
               >
-                <option value="all">All {{ props.corridors.length }} Batumi Corridors (City Avg)</option>
+                <option value="all">{{ t('allCorridorsOption', { count: props.corridors.length }) }}</option>
                 <option v-for="c in props.corridors" :key="c.id" :value="c.id">
                   {{ c.name }}
                 </option>
@@ -452,7 +459,7 @@ onMounted(() => {
             <!-- Date Range -->
             <div class="flex items-end gap-2">
               <div>
-                <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">From Date</label>
+                <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">{{ t('fromDate') }}</label>
                 <input
                   v-model="fromDate"
                   type="date"
@@ -460,7 +467,7 @@ onMounted(() => {
                 />
               </div>
               <div>
-                <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">To Date</label>
+                <label class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">{{ t('toDate') }}</label>
                 <input
                   v-model="toDate"
                   type="date"
@@ -476,28 +483,28 @@ onMounted(() => {
                 @click="setQuickRange('all')"
                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
               >
-                All
+                {{ t('presetAll') }}
               </button>
               <button
                 type="button"
                 @click="setQuickRange('7d')"
                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
               >
-                7D
+                {{ t('preset7d') }}
               </button>
               <button
                 type="button"
                 @click="setQuickRange('30d')"
                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
               >
-                30D
+                {{ t('preset30d') }}
               </button>
               <button
                 type="button"
                 @click="setQuickRange('year')"
                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
               >
-                YTD
+                {{ t('presetYtd') }}
               </button>
             </div>
           </div>
@@ -508,7 +515,7 @@ onMounted(() => {
             class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
           >
             <span>⬇️</span>
-            <span>Export CSV</span>
+            <span>{{ t('exportCsv') }}</span>
           </button>
         </section>
 
@@ -517,64 +524,64 @@ onMounted(() => {
           <div class="bg-slate-900/90 border border-emerald-500/30 rounded-2xl p-4">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-                ☀️ Daytime Average
+                {{ t('daytimeAverage') }}
               </span>
               <span class="text-[11px] font-mono text-slate-400">07:00–22:00</span>
             </div>
             <div class="text-2xl font-bold font-mono text-white mt-2">
-              {{ explorerSummary.daytimeAvg ?? '—' }} <span class="text-sm font-normal text-slate-400">km/h</span>
+              {{ explorerSummary.daytimeAvg ?? '—' }} <span class="text-sm font-normal text-slate-400">{{ t('kmh') }}</span>
             </div>
             <div class="text-xs text-slate-400 mt-1">
-              Avg delay:
+              {{ t('avgDelay') }}
               <span class="text-emerald-300 font-mono font-semibold">
                 -{{ explorerSummary.daytimeDelay ?? 0 }}%
               </span>
-              vs {{ explorerSummary.freeFlow ?? '—' }} km/h Observed Max
+              {{ t('vsObservedMax', { speed: explorerSummary.freeFlow ?? '—' }) }}
             </div>
           </div>
 
           <div class="bg-slate-900/90 border border-amber-500/30 rounded-2xl p-4">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
-                🚦 Peak Rush Hour
+                {{ t('peakRushHour') }}
               </span>
               <span class="text-[11px] font-mono text-slate-400">08–10 &amp; 17–19:30</span>
             </div>
             <div class="text-2xl font-bold font-mono text-white mt-2">
-              {{ explorerSummary.peakAvg ?? '—' }} <span class="text-sm font-normal text-slate-400">km/h</span>
+              {{ explorerSummary.peakAvg ?? '—' }} <span class="text-sm font-normal text-slate-400">{{ t('kmh') }}</span>
             </div>
             <div class="text-xs text-slate-400 mt-1">
-              Worst bottleneck:
-              <span class="text-red-400 font-mono font-semibold">{{ explorerSummary.peakMin ?? '—' }} km/h</span>
-              ({{ explorerSummary.peakDelay ?? 0 }}% avg rush delay)
+              {{ t('worstBottleneck') }}
+              <span class="text-red-400 font-mono font-semibold">{{ explorerSummary.peakMin ?? '—' }} {{ t('kmh') }}</span>
+              {{ t('avgRushDelay', { pct: explorerSummary.peakDelay ?? 0 }) }}
             </div>
           </div>
 
           <div class="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-4">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                🌙 Nighttime Average
+                {{ t('nighttimeAverage') }}
               </span>
               <span class="text-[11px] font-mono text-slate-400">22:00–07:00</span>
             </div>
             <div class="text-2xl font-bold font-mono text-white mt-2">
-              {{ explorerSummary.nightAvg ?? '—' }} <span class="text-sm font-normal text-slate-400">km/h</span>
+              {{ explorerSummary.nightAvg ?? '—' }} <span class="text-sm font-normal text-slate-400">{{ t('kmh') }}</span>
             </div>
             <div class="text-xs text-slate-400 mt-1">
-              Kept separate ({{ explorerSummary.nightDelay ?? 0 }}% delay) • Useful for night work
+              {{ t('keptSeparateNight', { pct: explorerSummary.nightDelay ?? 0 }) }}
             </div>
           </div>
 
           <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
             <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              📦 Database Coverage
+              {{ t('databaseCoverage') }}
             </div>
             <div class="text-2xl font-bold font-mono text-white mt-2">
-              {{ historyData?.meta.total_days ?? 0 }} <span class="text-sm font-normal text-slate-400">days</span>
+              {{ historyData?.meta.total_days ?? 0 }} <span class="text-sm font-normal text-slate-400">{{ t('daysUnit') }}</span>
             </div>
             <div class="text-xs text-slate-400 mt-1 font-mono">
               {{ historyData?.meta.min_date ?? '—' }} → {{ historyData?.meta.max_date ?? '—' }}
-              ({{ explorerSummary.samples.toLocaleString() }} logs)
+              ({{ explorerSummary.samples.toLocaleString() }} {{ t('logsUnit') }})
             </div>
           </div>
         </section>
@@ -584,27 +591,27 @@ onMounted(() => {
           <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 class="text-sm font-bold text-white">
-                Speed Trend ({{ granularity === 'day' ? 'Daily' : granularity === 'month' ? 'Monthly' : 'Yearly' }})
+                {{ t('speedTrendTitle', { granularity: granularity === 'day' ? t('granularityDaily') : granularity === 'month' ? t('granularityMonthly') : t('granularityYearly') }) }}
               </h2>
               <p class="text-xs text-slate-400">
-                Notice how Nighttime stays near free-flow while Daytime and Peak capture real traffic changes
+                {{ t('speedTrendSubtitle') }}
               </p>
             </div>
             <div class="flex items-center gap-4 text-xs">
               <span class="flex items-center gap-1.5 text-indigo-300">
-                <span class="w-3 h-0.5 bg-indigo-400 inline-block"></span> Night (22:00–07:00)
+                <span class="w-3 h-0.5 bg-indigo-400 inline-block"></span> {{ t('legendNight') }}
               </span>
               <span class="flex items-center gap-1.5 text-emerald-300">
-                <span class="w-3 h-1 rounded bg-emerald-400 inline-block"></span> Daytime (07:00–22:00)
+                <span class="w-3 h-1 rounded bg-emerald-400 inline-block"></span> {{ t('legendDaytime') }}
               </span>
               <span class="flex items-center gap-1.5 text-amber-300">
-                <span class="w-3 h-1 rounded bg-amber-400 inline-block"></span> Peak Rush
+                <span class="w-3 h-1 rounded bg-amber-400 inline-block"></span> {{ t('legendPeakRush') }}
               </span>
             </div>
           </div>
 
           <div v-if="chartModel.rows.length === 0" class="py-12 text-center text-xs text-slate-400">
-            No traffic logs recorded for this filter yet. Once the live collector runs, slots appear here automatically.
+            {{ t('noTrafficLogsFilter') }}
           </div>
 
           <div v-else class="w-full overflow-x-auto">
@@ -676,42 +683,42 @@ onMounted(() => {
         <section class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
             <h3 class="text-sm font-bold text-white">
-              {{ granularity === 'day' ? 'Daily' : granularity === 'month' ? 'Monthly' : 'Yearly' }} Summary Table
+              {{ t('summaryTableTitle', { granularity: granularity === 'day' ? t('granularityDaily') : granularity === 'month' ? t('granularityMonthly') : t('granularityYearly') }) }}
             </h3>
-            <span class="text-xs text-slate-400 font-mono">{{ historyData?.series.length ?? 0 }} periods</span>
+            <span class="text-xs text-slate-400 font-mono">{{ t('periodsCount', { count: historyData?.series.length ?? 0 }) }}</span>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-950/70 text-slate-400 uppercase text-[11px]">
                 <tr>
-                  <th class="px-4 py-3">Period</th>
-                  <th class="px-4 py-3">☀️ Daytime Avg</th>
-                  <th class="px-4 py-3">🚦 Peak Avg</th>
-                  <th class="px-4 py-3">🔥 Worst Peak</th>
-                  <th class="px-4 py-3">🌙 Night Avg</th>
-                  <th class="px-4 py-3">24h Avg</th>
-                  <th class="px-4 py-3">Weather (Max Rain)</th>
-                  <th class="px-4 py-3 text-right">Samples</th>
+                  <th class="px-4 py-3">{{ t('colPeriod') }}</th>
+                  <th class="px-4 py-3">{{ t('colDaytimeAvg') }}</th>
+                  <th class="px-4 py-3">{{ t('colPeakAvg') }}</th>
+                  <th class="px-4 py-3">{{ t('colWorstPeak') }}</th>
+                  <th class="px-4 py-3">{{ t('colNightAvg') }}</th>
+                  <th class="px-4 py-3">{{ t('col24hAvg') }}</th>
+                  <th class="px-4 py-3">{{ t('colWeatherRain') }}</th>
+                  <th class="px-4 py-3 text-right">{{ t('colSamples') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-800/70 font-mono">
                 <tr v-for="row in historyData?.series ?? []" :key="row.period" class="hover:bg-slate-800/40">
                   <td class="px-4 py-2.5 font-semibold text-white">{{ row.period }}</td>
                   <td class="px-4 py-2.5 text-emerald-300">
-                    {{ row.daytime_avg_speed ?? '—' }} km/h
+                    {{ row.daytime_avg_speed ?? '—' }} {{ t('kmh') }}
                     <span v-if="row.daytime_delay_pct != null" class="text-slate-400 text-[11px]">
                       (-{{ row.daytime_delay_pct }}%)
                     </span>
                   </td>
                   <td class="px-4 py-2.5 text-amber-300">
-                    {{ row.peak_avg_speed ?? '—' }} km/h
+                    {{ row.peak_avg_speed ?? '—' }} {{ t('kmh') }}
                     <span v-if="row.peak_delay_pct != null" class="text-slate-400 text-[11px]">
                       (-{{ row.peak_delay_pct }}%)
                     </span>
                   </td>
-                  <td class="px-4 py-2.5 text-red-300">{{ row.peak_min_speed ?? '—' }} km/h</td>
-                  <td class="px-4 py-2.5 text-indigo-300">{{ row.night_avg_speed ?? '—' }} km/h</td>
-                  <td class="px-4 py-2.5 text-slate-400">{{ row.overall_avg_speed ?? '—' }} km/h</td>
+                  <td class="px-4 py-2.5 text-red-300">{{ row.peak_min_speed ?? '—' }} {{ t('kmh') }}</td>
+                  <td class="px-4 py-2.5 text-indigo-300">{{ row.night_avg_speed ?? '—' }} {{ t('kmh') }}</td>
+                  <td class="px-4 py-2.5 text-slate-400">{{ row.overall_avg_speed ?? '—' }} {{ t('kmh') }}</td>
                   <td class="px-4 py-2.5 text-sky-300">
                     {{ row.avg_temp_c ?? '—' }}°C • {{ row.max_rain_mm ?? 0 }} mm
                   </td>
@@ -726,21 +733,21 @@ onMounted(() => {
         <section class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
             <div>
-              <h3 class="text-sm font-bold text-white">All Corridors Breakdown (Selected Date Range)</h3>
-              <p class="text-xs text-slate-400">Sorted from slowest daytime traffic to fastest • Click any street to inspect on map</p>
+              <h3 class="text-sm font-bold text-white">{{ t('allCorridorsBreakdown') }}</h3>
+              <p class="text-xs text-slate-400">{{ t('allCorridorsBreakdownSub') }}</p>
             </div>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-950/70 text-slate-400 uppercase text-[11px]">
                 <tr>
-                  <th class="px-4 py-3">Corridor</th>
-                  <th class="px-4 py-3">Observed Max</th>
-                  <th class="px-4 py-3">☀️ Daytime Avg</th>
-                  <th class="px-4 py-3">🚦 Peak Avg</th>
-                  <th class="px-4 py-3">🔥 Worst Peak</th>
-                  <th class="px-4 py-3">🌙 Night Avg</th>
-                  <th class="px-4 py-3 text-right">Action</th>
+                  <th class="px-4 py-3">{{ t('colCorridor') }}</th>
+                  <th class="px-4 py-3">{{ t('colObservedMax') }}</th>
+                  <th class="px-4 py-3">{{ t('colDaytimeAvg') }}</th>
+                  <th class="px-4 py-3">{{ t('colPeakAvg') }}</th>
+                  <th class="px-4 py-3">{{ t('colWorstPeak') }}</th>
+                  <th class="px-4 py-3">{{ t('colNightAvg') }}</th>
+                  <th class="px-4 py-3 text-right">{{ t('colAction') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-800/70">
@@ -750,25 +757,25 @@ onMounted(() => {
                   class="hover:bg-slate-800/50 transition"
                 >
                   <td class="px-4 py-2.5 font-semibold text-white">{{ c.corridor_name }}</td>
-                  <td class="px-4 py-2.5 font-mono text-slate-400">{{ c.free_flow_speed ?? '—' }} km/h</td>
+                  <td class="px-4 py-2.5 font-mono text-slate-400">{{ c.free_flow_speed ?? '—' }} {{ t('kmh') }}</td>
                   <td class="px-4 py-2.5 font-mono text-emerald-300">
-                    {{ c.daytime_avg_speed ?? '—' }} km/h
+                    {{ c.daytime_avg_speed ?? '—' }} {{ t('kmh') }}
                     <span v-if="c.daytime_delay_pct != null" class="text-slate-400 text-[11px]">
                       (-{{ c.daytime_delay_pct }}%)
                     </span>
                   </td>
                   <td class="px-4 py-2.5 font-mono text-amber-300">
-                    {{ c.peak_avg_speed ?? '—' }} km/h
+                    {{ c.peak_avg_speed ?? '—' }} {{ t('kmh') }}
                   </td>
-                  <td class="px-4 py-2.5 font-mono text-red-300">{{ c.peak_min_speed ?? '—' }} km/h</td>
-                  <td class="px-4 py-2.5 font-mono text-indigo-300">{{ c.night_avg_speed ?? '—' }} km/h</td>
+                  <td class="px-4 py-2.5 font-mono text-red-300">{{ c.peak_min_speed ?? '—' }} {{ t('kmh') }}</td>
+                  <td class="px-4 py-2.5 font-mono text-indigo-300">{{ c.night_avg_speed ?? '—' }} {{ t('kmh') }}</td>
                   <td class="px-4 py-2.5 text-right">
                     <button
                       type="button"
                       @click="emit('focusCorridorOnMap', c.corridor_id)"
                       class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] cursor-pointer"
                     >
-                      View on Map →
+                      {{ t('viewOnMap') }}
                     </button>
                   </td>
                 </tr>
@@ -784,10 +791,10 @@ onMounted(() => {
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-sm font-bold text-white">
-                🚧 Road Reconstruction / Policy Impact Comparison (Period A vs. Period B)
+                {{ t('reconTitle') }}
               </h2>
               <p class="text-xs text-slate-400">
-                Select two date ranges (e.g. before reconstruction vs. during/after reconstruction) to measure exact speed gain or slowdown.
+                {{ t('reconSubtitle') }}
               </p>
             </div>
 
@@ -797,17 +804,17 @@ onMounted(() => {
               class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold transition cursor-pointer"
             >
               <span>⬇️</span>
-              <span>Export Comparison CSV</span>
+              <span>{{ t('exportComparisonCsv') }}</span>
             </button>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
             <!-- Period A -->
             <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
-              <div class="text-xs font-bold text-slate-200 mb-2">🅰️ Period A (Baseline / Before)</div>
+              <div class="text-xs font-bold text-slate-200 mb-2">{{ t('periodALabel') }}</div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
-                  <label class="block text-[10px] uppercase text-slate-400 mb-1">Start Date</label>
+                  <label class="block text-[10px] uppercase text-slate-400 mb-1">{{ t('startDate') }}</label>
                   <input
                     v-model="periodAFrom"
                     type="date"
@@ -815,7 +822,7 @@ onMounted(() => {
                   />
                 </div>
                 <div>
-                  <label class="block text-[10px] uppercase text-slate-400 mb-1">End Date</label>
+                  <label class="block text-[10px] uppercase text-slate-400 mb-1">{{ t('endDate') }}</label>
                   <input
                     v-model="periodATo"
                     type="date"
@@ -827,10 +834,10 @@ onMounted(() => {
 
             <!-- Period B -->
             <div class="bg-slate-950/80 border border-amber-500/30 rounded-xl p-3.5">
-              <div class="text-xs font-bold text-amber-300 mb-2">🅱️ Period B (During / After Reconstruction)</div>
+              <div class="text-xs font-bold text-amber-300 mb-2">{{ t('periodBLabel') }}</div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
-                  <label class="block text-[10px] uppercase text-slate-400 mb-1">Start Date</label>
+                  <label class="block text-[10px] uppercase text-slate-400 mb-1">{{ t('startDate') }}</label>
                   <input
                     v-model="periodBFrom"
                     type="date"
@@ -838,7 +845,7 @@ onMounted(() => {
                   />
                 </div>
                 <div>
-                  <label class="block text-[10px] uppercase text-slate-400 mb-1">End Date</label>
+                  <label class="block text-[10px] uppercase text-slate-400 mb-1">{{ t('endDate') }}</label>
                   <input
                     v-model="periodBTo"
                     type="date"
@@ -851,12 +858,12 @@ onMounted(() => {
             <!-- Corridor & Fair-Weather Filter -->
             <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-2">
               <div>
-                <label class="block text-[10px] uppercase text-slate-400 mb-1">Target Street / Scope</label>
+                <label class="block text-[10px] uppercase text-slate-400 mb-1">{{ t('targetStreetScope') }}</label>
                 <select
                   v-model="compCorridorId"
                   class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 >
-                  <option value="all">All {{ props.corridors.length }} Corridors (Check Spillover)</option>
+                  <option value="all">{{ t('allCorridorsSpillover', { count: props.corridors.length }) }}</option>
                   <option v-for="c in props.corridors" :key="c.id" :value="c.id">
                     {{ c.name }}
                   </option>
@@ -865,7 +872,7 @@ onMounted(() => {
 
               <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
                 <input v-model="excludeRain" type="checkbox" class="rounded accent-amber-400" />
-                <span>☀️ Dry hours only (remove rain bias)</span>
+                <span>{{ t('dryHoursOnly') }}</span>
               </label>
             </div>
           </div>
@@ -875,7 +882,7 @@ onMounted(() => {
         <section v-if="compData" class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold text-emerald-300">☀️ Daytime Speed Impact (07:00–22:00)</span>
+              <span class="text-xs font-semibold text-emerald-300">{{ t('daytimeSpeedImpact') }}</span>
               <span
                 :class="[
                   'px-2 py-0.5 rounded-full text-xs font-mono font-bold border',
@@ -886,15 +893,15 @@ onMounted(() => {
               </span>
             </div>
             <div class="mt-3 flex items-baseline gap-3 font-mono">
-              <span class="text-slate-400 text-sm">{{ compData.summary.daytime_a ?? '—' }} km/h</span>
+              <span class="text-slate-400 text-sm">{{ compData.summary.daytime_a ?? '—' }} {{ t('kmh') }}</span>
               <span class="text-slate-500">→</span>
-              <span class="text-2xl font-bold text-white">{{ compData.summary.daytime_b ?? '—' }} km/h</span>
+              <span class="text-2xl font-bold text-white">{{ compData.summary.daytime_b ?? '—' }} {{ t('kmh') }}</span>
             </div>
           </div>
 
           <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold text-amber-300">🚦 Peak Rush Impact (08–10, 17–19:30)</span>
+              <span class="text-xs font-semibold text-amber-300">{{ t('peakRushImpact') }}</span>
               <span
                 :class="[
                   'px-2 py-0.5 rounded-full text-xs font-mono font-bold border',
@@ -905,15 +912,15 @@ onMounted(() => {
               </span>
             </div>
             <div class="mt-3 flex items-baseline gap-3 font-mono">
-              <span class="text-slate-400 text-sm">{{ compData.summary.peak_a ?? '—' }} km/h</span>
+              <span class="text-slate-400 text-sm">{{ compData.summary.peak_a ?? '—' }} {{ t('kmh') }}</span>
               <span class="text-slate-500">→</span>
-              <span class="text-2xl font-bold text-white">{{ compData.summary.peak_b ?? '—' }} km/h</span>
+              <span class="text-2xl font-bold text-white">{{ compData.summary.peak_b ?? '—' }} {{ t('kmh') }}</span>
             </div>
           </div>
 
           <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold text-indigo-300">🌙 Nighttime Impact (22:00–07:00)</span>
+              <span class="text-xs font-semibold text-indigo-300">{{ t('nighttimeImpact') }}</span>
               <span
                 :class="[
                   'px-2 py-0.5 rounded-full text-xs font-mono font-bold border',
@@ -924,9 +931,9 @@ onMounted(() => {
               </span>
             </div>
             <div class="mt-3 flex items-baseline gap-3 font-mono">
-              <span class="text-slate-400 text-sm">{{ compData.summary.night_a ?? '—' }} km/h</span>
+              <span class="text-slate-400 text-sm">{{ compData.summary.night_a ?? '—' }} {{ t('kmh') }}</span>
               <span class="text-slate-500">→</span>
-              <span class="text-2xl font-bold text-white">{{ compData.summary.night_b ?? '—' }} km/h</span>
+              <span class="text-2xl font-bold text-white">{{ compData.summary.night_b ?? '—' }} {{ t('kmh') }}</span>
             </div>
           </div>
         </section>
@@ -934,20 +941,20 @@ onMounted(() => {
         <!-- Per-Corridor Before vs After Table -->
         <section class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-            <h3 class="text-sm font-bold text-white">Street-by-Street Period A vs. Period B Breakdown</h3>
-            <span class="text-xs text-slate-400">Positive % = faster after change • Negative % = slower</span>
+            <h3 class="text-sm font-bold text-white">{{ t('streetByStreetTitle') }}</h3>
+            <span class="text-xs text-slate-400">{{ t('streetByStreetHint') }}</span>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-950/70 text-slate-400 uppercase text-[11px]">
                 <tr>
-                  <th class="px-4 py-3">Corridor</th>
-                  <th class="px-4 py-3">☀️ Daytime (A → B)</th>
-                  <th class="px-4 py-3">Daytime Δ</th>
-                  <th class="px-4 py-3">🚦 Peak Rush (A → B)</th>
-                  <th class="px-4 py-3">Peak Δ</th>
-                  <th class="px-4 py-3">🌙 Night (A → B)</th>
-                  <th class="px-4 py-3 text-right">Samples (A / B)</th>
+                  <th class="px-4 py-3">{{ t('colCorridor') }}</th>
+                  <th class="px-4 py-3">{{ t('colDaytimeAB') }}</th>
+                  <th class="px-4 py-3">{{ t('colDaytimeDelta') }}</th>
+                  <th class="px-4 py-3">{{ t('colPeakAB') }}</th>
+                  <th class="px-4 py-3">{{ t('colPeakDelta') }}</th>
+                  <th class="px-4 py-3">{{ t('colNightAB') }}</th>
+                  <th class="px-4 py-3 text-right">{{ t('colSamplesAB') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-800/70 font-mono">
@@ -958,7 +965,7 @@ onMounted(() => {
                 >
                   <td class="px-4 py-3 font-sans font-semibold text-white">{{ row.corridor_name }}</td>
                   <td class="px-4 py-3 text-slate-200">
-                    {{ row.periodA.daytime_avg ?? '—' }} → <strong>{{ row.periodB.daytime_avg ?? '—' }}</strong> km/h
+                    {{ row.periodA.daytime_avg ?? '—' }} → <strong>{{ row.periodB.daytime_avg ?? '—' }}</strong> {{ t('kmh') }}
                   </td>
                   <td class="px-4 py-3">
                     <span
@@ -971,7 +978,7 @@ onMounted(() => {
                     </span>
                   </td>
                   <td class="px-4 py-3 text-slate-200">
-                    {{ row.periodA.peak_avg ?? '—' }} → <strong>{{ row.periodB.peak_avg ?? '—' }}</strong> km/h
+                    {{ row.periodA.peak_avg ?? '—' }} → <strong>{{ row.periodB.peak_avg ?? '—' }}</strong> {{ t('kmh') }}
                   </td>
                   <td class="px-4 py-3">
                     <span
@@ -984,7 +991,7 @@ onMounted(() => {
                     </span>
                   </td>
                   <td class="px-4 py-3 text-indigo-300">
-                    {{ row.periodA.night_avg ?? '—' }} → {{ row.periodB.night_avg ?? '—' }} km/h
+                    {{ row.periodA.night_avg ?? '—' }} → {{ row.periodB.night_avg ?? '—' }} {{ t('kmh') }}
                   </td>
                   <td class="px-4 py-3 text-right text-slate-400">
                     {{ row.periodA.samples }} / {{ row.periodB.samples }}
@@ -997,7 +1004,7 @@ onMounted(() => {
       </template>
 
       <div v-if="loadingHistory || loadingComp" class="text-center text-xs text-slate-400 animate-pulse py-2">
-        Calculating aggregations...
+        {{ t('calculatingAggregations') }}
       </div>
       <div v-if="historyError || compError" class="text-center text-xs text-red-400 py-2">
         {{ historyError || compError }}

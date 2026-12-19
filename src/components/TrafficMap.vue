@@ -2,6 +2,9 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import L from 'leaflet'
 import type { CorridorSnapshot } from '../types'
+import { useI18n } from '../i18n'
+
+const { locale, t, translateLevel } = useI18n()
 
 const props = defineProps<{
   corridors: CorridorSnapshot[]
@@ -24,20 +27,20 @@ function buildPopupHtml(c: CorridorSnapshot): string {
       </div>
       <div style="display:inline-flex; align-items:center; gap:6px; padding:2px 8px; border-radius:9999px; font-size:11px; font-weight:600; background:${c.color}22; color:${c.color}; border:1px solid ${c.color}55; margin-bottom:10px;">
         <span style="width:7px; height:7px; border-radius:9999px; background:${c.color}; display:inline-block;"></span>
-        ${c.levelLabel}
+        ${translateLevel(c.levelLabel)}
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; background:rgba(2,6,23,0.65); padding:8px 10px; border-radius:8px; border:1px solid rgba(51,65,85,0.6);">
         <div>
-          <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Current</div>
-          <div style="font-size:15px; font-weight:700; color:#f8fafc;">${c.currentSpeed.toFixed(1)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">km/h</span></div>
+          <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">${t('popupCurrent')}</div>
+          <div style="font-size:15px; font-weight:700; color:#f8fafc;">${c.currentSpeed.toFixed(1)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">${t('kmh')}</span></div>
         </div>
         <div>
-          <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Observed Max</div>
-          <div style="font-size:15px; font-weight:700; color:#cbd5e1;">${c.freeFlowSpeed.toFixed(1)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">km/h</span></div>
+          <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">${t('popupObservedMax')}</div>
+          <div style="font-size:15px; font-weight:700; color:#cbd5e1;">${c.freeFlowSpeed.toFixed(1)} <span style="font-size:11px; font-weight:400; color:#94a3b8;">${t('kmh')}</span></div>
         </div>
       </div>
       <div style="margin-top:8px; display:flex; justify-content:space-between; font-size:12px; color:#cbd5e1;">
-        <span style="color:#94a3b8;">Speed Drop / Delay:</span>
+        <span style="color:#94a3b8;">${t('popupSpeedDropDelay')}</span>
         <span style="font-weight:700; color:${c.color};">-${c.delayPercent}%</span>
       </div>
     </div>
@@ -149,7 +152,7 @@ onMounted(() => {
 })
 
 watch(
-  () => [props.corridors, props.selectedCorridorId],
+  () => [props.corridors, props.selectedCorridorId, locale.value],
   () => {
     renderPolylines()
   },

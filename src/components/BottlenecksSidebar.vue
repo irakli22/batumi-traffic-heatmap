@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { CorridorSnapshot } from '../types'
+import { useI18n } from '../i18n'
+
+const { t, translateLevel } = useI18n()
 
 const props = defineProps<{
   corridors: CorridorSnapshot[]
@@ -35,11 +38,11 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
           <div class="flex items-center gap-2">
             <span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Top 5 Bottlenecks
+              {{ t('top5Bottlenecks') }}
             </h2>
           </div>
           <p class="text-[11px] text-slate-400 mt-0.5">
-            Ranked by drop vs. Observed Max at
+            {{ t('rankedByDropAt') }}
             <span class="font-mono text-slate-200">{{ timeLabel }}</span>
           </p>
         </div>
@@ -48,7 +51,7 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
           type="button"
           @click="isCollapsed = !isCollapsed"
           class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
-          :title="isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+          :title="isCollapsed ? t('expandSidebar') : t('collapseSidebar')"
         >
           <svg
             class="w-4 h-4 transition-transform"
@@ -109,10 +112,10 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
           <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
             <span>
               <strong class="text-slate-200 font-mono">{{ item.currentSpeed.toFixed(1) }}</strong>
-              / {{ Number(item.freeFlowSpeed.toFixed(1)) }} km/h
+              / {{ Number(item.freeFlowSpeed.toFixed(1)) }} {{ t('kmh') }}
             </span>
             <span class="text-[10px] uppercase tracking-wide" :style="{ color: item.color }">
-              {{ item.levelLabel }}
+              {{ translateLevel(item.levelLabel) }}
             </span>
           </div>
 
@@ -128,7 +131,7 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
         </button>
 
         <div class="px-1 pt-0.5 text-[10px] text-slate-500 text-center">
-          Click any corridor to focus on map
+          {{ t('clickCorridorToFocus') }}
         </div>
       </div>
     </div>

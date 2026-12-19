@@ -6,6 +6,8 @@ import BottlenecksSidebar from './components/BottlenecksSidebar.vue'
 import RainComparisonModal from './components/RainComparisonModal.vue'
 import AnalyticsPage from './components/AnalyticsPage.vue'
 import BusSimulatorPage from './components/BusSimulatorPage.vue'
+import LanguageSwitcher from './components/LanguageSwitcher.vue'
+import { useI18n } from './i18n'
 import {
   type Corridor,
   type DaySummary,
@@ -15,6 +17,8 @@ import {
   type WeatherLog,
   getCongestionStyle,
 } from './types'
+
+const { t } = useI18n()
 
 const mapRef = ref<InstanceType<typeof TrafficMap> | null>(null)
 
@@ -139,7 +143,7 @@ async function fetchDayData(date: string) {
   try {
     const dayRes = await fetch(`/api/day?date=${encodeURIComponent(date)}`)
     if (!dayRes.ok) {
-      throw new Error(`Failed to load traffic logs for ${date}`)
+      throw new Error(t('failedLoadTraffic', { date }))
     }
     const json: DayDataResponse = await dayRes.json()
     dayData.value = json
@@ -147,7 +151,7 @@ async function fetchDayData(date: string) {
       selectedSlotIndex.value = json.weather.length - 1
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unknown error loading day data'
+    error.value = err instanceof Error ? err.message : t('unknownDayError')
   } finally {
     loading.value = false
   }
@@ -252,16 +256,17 @@ onBeforeUnmount(() => {
     <div class="absolute top-4 left-4 z-20 flex flex-col gap-3 pointer-events-auto max-w-sm">
       <div class="bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl px-4 py-3 shadow-2xl">
         <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <h1 class="text-base font-bold tracking-tight text-white">
-              Batumi Traffic &amp; Bottleneck Heatmap
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+            <h1 class="text-base font-bold tracking-tight text-white truncate">
+              {{ t('appTitle') }}
             </h1>
           </div>
+          <LanguageSwitcher />
         </div>
 
         <p class="text-xs text-slate-400 mt-1">
-          {{ corridors.length }} Active Corridors • Snapshot:
+          {{ t('activeCorridorsSnapshot', { count: corridors.length }) }}
           <span class="text-slate-200 font-mono font-semibold">{{ dayData?.date }} {{ currentTimeLabel }}</span>
         </p>
 
@@ -273,7 +278,7 @@ onBeforeUnmount(() => {
             class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
           >
             <span>📊</span>
-            <span>Historical &amp; Reconstruction Data</span>
+            <span>{{ t('historicalReconstructionBtn') }}</span>
           </button>
 
           <button
@@ -282,7 +287,7 @@ onBeforeUnmount(() => {
             class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold transition cursor-pointer"
           >
             <span>🚌</span>
-            <span>Bus Line 3 Simulator</span>
+            <span>{{ t('busSimulatorBtn') }}</span>
           </button>
 
           <button
@@ -291,17 +296,17 @@ onBeforeUnmount(() => {
             class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-semibold transition cursor-pointer"
           >
             <span>☀️ vs ⛈️</span>
-            <span>Dry vs. Rainy Analysis</span>
+            <span>{{ t('dryVsRainyBtn') }}</span>
           </button>
 
           <button
             type="button"
             @click="presentationMode = true"
-            title="Hide controls for projector / screen-sharing"
+            :title="t('presentationModeTitle')"
             class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium transition cursor-pointer"
           >
             <span>📽️</span>
-            <span>Presentation Mode</span>
+            <span>{{ t('presentationModeBtn') }}</span>
           </button>
         </div>
       </div>
@@ -309,24 +314,24 @@ onBeforeUnmount(() => {
       <!-- Congestion Ratio Legend -->
       <div class="bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-4 py-3 shadow-xl">
         <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          Flow vs. Observed Max (&ge;18 km/h for Green)
+          {{ t('legendTitle') }}
         </div>
         <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
           <div class="flex items-center gap-2">
             <span class="w-3 h-1.5 rounded-full bg-[#22c55e]"></span>
-            <span class="text-slate-200">Free flow <span class="text-slate-400">(&ge;75%)</span></span>
+            <span class="text-slate-200">{{ t('levelFreeFlow') }} <span class="text-slate-400">{{ t('legendFreeFlowRange') }}</span></span>
           </div>
           <div class="flex items-center gap-2">
             <span class="w-3 h-1.5 rounded-full bg-[#eab308]"></span>
-            <span class="text-slate-200">Moderate <span class="text-slate-400">(50-74%)</span></span>
+            <span class="text-slate-200">{{ t('levelModerate') }} <span class="text-slate-400">{{ t('legendModerateRange') }}</span></span>
           </div>
           <div class="flex items-center gap-2">
             <span class="w-3 h-1.5 rounded-full bg-[#f97316]"></span>
-            <span class="text-slate-200">Heavy <span class="text-slate-400">(30-49%)</span></span>
+            <span class="text-slate-200">{{ t('levelHeavy') }} <span class="text-slate-400">{{ t('legendHeavyRange') }}</span></span>
           </div>
           <div class="flex items-center gap-2">
             <span class="w-3 h-1.5 rounded-full bg-[#ef4444]"></span>
-            <span class="text-slate-200">Gridlock <span class="text-slate-400">(&lt;30%)</span></span>
+            <span class="text-slate-200">{{ t('levelGridlock') }} <span class="text-slate-400">{{ t('legendGridlockRange') }}</span></span>
           </div>
         </div>
       </div>
@@ -339,7 +344,7 @@ onBeforeUnmount(() => {
       @click="presentationMode = false"
       class="fixed bottom-4 right-16 z-30 px-3 py-1.5 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-[11px] text-slate-300 hover:text-white backdrop-blur-md transition cursor-pointer pointer-events-auto"
     >
-      Exit Presentation Mode
+      {{ t('exitPresentationMode') }}
     </button>
 
     <!-- Top-Right Top 5 Bottlenecks Sidebar -->
@@ -364,7 +369,7 @@ onBeforeUnmount(() => {
       v-if="loading || error"
       class="fixed top-4 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 border border-slate-800 rounded-xl px-4 py-2 text-xs shadow-lg"
     >
-      <span v-if="loading" class="text-slate-300 animate-pulse">Loading Batumi corridors...</span>
+      <span v-if="loading" class="text-slate-300 animate-pulse">{{ t('loadingCorridors') }}</span>
       <span v-else-if="error" class="text-red-400">{{ error }}</span>
     </div>
 
