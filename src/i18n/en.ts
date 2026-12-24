@@ -7,6 +7,10 @@ export const en = {
   unknownDayError: 'Unknown error loading day data',
 
   // Toolbar & Navigation
+  navMap: 'Traffic Map',
+  navBus: 'Bus Management',
+  navAnalytics: 'Analytics',
+  navDryVsRainy: 'Dry vs. Rainy',
   historicalReconstructionBtn: 'Historical & Reconstruction Data',
   busSimulatorBtn: 'Bus Line 3 Simulator',
   dryVsRainyBtn: 'Dry vs. Rainy Analysis',

@@ -9,6 +9,10 @@ export const ka: Record<MessageKey, string> = {
   unknownDayError: 'დღის მონაცემების ჩატვირთვის უცნობი შეცდომა',
 
   // Toolbar & Navigation
+  navMap: 'ტრაფიკის რუკა',
+  navBus: 'ავტობუსების მართვა',
+  navAnalytics: 'ანალიტიკა',
+  navDryVsRainy: 'მშრალი vs. წვიმიანი',
   historicalReconstructionBtn: 'ისტორიული და რეკონსტრუქციის მონაცემები',
   busSimulatorBtn: 'ავტობუსის ხაზი 3 სიმულატორი',
   dryVsRainyBtn: 'მშრალი vs. წვიმიანი ანალიზი',

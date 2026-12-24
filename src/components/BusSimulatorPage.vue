@@ -62,6 +62,7 @@ const baselineStops = ref<BusStop[]>([])
 const trafficLights = ref<TrafficLight[]>([])
 
 // UI & Scenario controls
+const mobilePanelOpen = ref(false)
 const clickMode = ref<'none' | 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane' | 'add-signal' | 'edit-route'>('none')
 
 function toggleClickMode(mode: 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane' | 'add-signal' | 'edit-route') {
@@ -72,6 +73,9 @@ function toggleClickMode(mode: 'pin-start' | 'pin-end' | 'add-stop' | 'mark-lane
   clickMode.value = next
   selectedLightId.value = null
   selectedStopId.value = null
+  if (next !== 'none' && typeof window !== 'undefined' && window.innerWidth < 768) {
+    mobilePanelOpen.value = false
+  }
   if (next === 'edit-route' && routeEditMode.value === 'new-line') {
     renderNewLineWaypoints()
   } else {
@@ -1778,138 +1782,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none">
-    <!-- Full-screen Leaflet Map -->
-    <div ref="mapContainer" class="w-full h-full z-0"></div>
-
-    <!-- Floating Top-Center Map Tool Pill (Desktop: centered over map area) -->
-    <div
+  <div class="relative flex w-full h-full overflow-hidden bg-slate-950 text-slate-100 select-none">
+    <!-- Left Control Sidebar (Desktop: docked split-screen panel; Mobile: full-height overlay drawer) -->
+    <aside
       :class="[
-        'hidden md:flex flex-col items-center gap-2 absolute top-4 left-[372px] z-20 pointer-events-none transition-all',
-        clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal' || clickMode === 'edit-route' ? 'right-[320px]' : 'right-4',
+        'flex-col gap-3 overflow-y-auto dark-scroll',
+        mobilePanelOpen
+          ? 'flex absolute inset-3 z-30'
+          : 'hidden md:flex md:static md:w-[372px] md:h-full md:shrink-0 md:bg-slate-950/95 md:border-r md:border-slate-800/90 md:p-3.5 md:z-20',
       ]"
     >
-      <div class="pointer-events-auto inline-flex items-center gap-1 p-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-xl border border-slate-700/80 shadow-2xl">
-        <button
-          type="button"
-          @click="toggleClickMode('pin-start')"
-          :class="[
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
-            clickMode === 'pin-start'
-              ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
-          ]"
-        >
-          <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-          <span>{{ t('toolPinA') }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="toggleClickMode('pin-end')"
-          :class="[
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
-            clickMode === 'pin-end'
-              ? 'bg-rose-500/25 text-rose-200 border border-rose-500/50 shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
-          ]"
-        >
-          <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
-          <span>{{ t('toolPinB') }}</span>
-        </button>
-
-        <div class="w-px h-5 bg-slate-700/80 mx-0.5"></div>
-
-        <button
-          type="button"
-          @click="toggleClickMode('add-stop')"
-          :class="[
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
-            clickMode === 'add-stop'
-              ? 'bg-sky-500/25 text-sky-200 border border-sky-500/50 shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
-          ]"
-        >
-          <svg class="w-3.5 h-3.5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="10" rx="2"/><path d="M12 13v8M9 21h6M9 8h6"/></svg>
-          <span>{{ t('toolStop') }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="toggleClickMode('mark-lane')"
-          :class="[
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
-            clickMode === 'mark-lane'
-              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/50 shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
-          ]"
-        >
-          <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5M16 5l4 14M12 6v2m0 4v2m0 4v2"/></svg>
-          <span>{{ t('toolBusLane') }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="toggleClickMode('add-signal')"
-          :class="[
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
-            clickMode === 'add-signal'
-              ? 'bg-violet-500/25 text-violet-200 border border-violet-500/50 shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
-          ]"
-        >
-          <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/></svg>
-          <span>{{ t('toolSignal') }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="toggleClickMode('edit-route')"
-          :class="[
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
-            clickMode === 'edit-route'
-              ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
-          ]"
-        >
-          <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
-          <span>{{ t('toolRoute') }}</span>
-        </button>
-      </div>
-
-      <!-- Contextual Hint Pill when marking a Bus Lane -->
-      <div
-        v-if="clickMode === 'mark-lane'"
-        class="pointer-events-auto inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/92 backdrop-blur-xl border border-emerald-500/40 text-xs text-emerald-300 shadow-xl"
-      >
-        <span>{{ pendingLaneStart ? t('hintLaneEnd') : t('hintLaneStart') }}</span>
-        <button
-          v-if="pendingLaneStart"
-          type="button"
-          @click="pendingLaneStart = null"
-          class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 cursor-pointer"
-        >
-          {{ t('cancel') }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Floating Left Sidebar -->
-    <div class="absolute top-4 left-4 max-h-[calc(100vh-2rem)] z-20 w-[348px] max-w-[calc(100vw-2rem)] flex flex-col gap-2.5 overflow-y-auto dark-scroll pr-1 pointer-events-none">
       <!-- Top Header Card -->
-      <div class="pointer-events-auto bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl p-3.5 shadow-2xl">
-        <div class="flex items-center justify-between gap-1.5 mb-2.5">
-          <button
-            type="button"
-            @click="emit('backToMap')"
-            class="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition cursor-pointer"
-          >
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-            <span>{{ t('busMapBack') }}</span>
-          </button>
+      <div class="pointer-events-auto bg-slate-900/94 backdrop-blur-xl border border-slate-800 rounded-2xl p-3.5 shadow-xl space-y-3">
+        <!-- Route Identity & Action Buttons -->
+        <div class="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold shrink-0">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6M16 6v6M2 12h20M4 18h16v-8a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v8z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+                <span>3</span>
+              </span>
+              <h1 class="text-sm font-bold text-white truncate">
+                {{ busLine?.name ?? t('busLine3Title') }}
+              </h1>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1">
+              {{ currentSim?.totalLengthKm ?? '—' }} {{ t('km') }} &bull;
+              <span class="text-slate-200 font-semibold">{{ stops.length }}</span> {{ t('stopsCount') }}
+              <span class="text-slate-500">{{ t('baseCount', { count: baselineStops.length }) }}</span>
+            </p>
+          </div>
 
-          <div class="flex items-center gap-1">
-            <LanguageSwitcher />
+          <div class="flex items-center gap-1 shrink-0">
             <button
               type="button"
               @click="openPrintReport"
@@ -1936,26 +1840,24 @@ onBeforeUnmount(() => {
             >
               <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
             </button>
+            <button
+              type="button"
+              @click="mobilePanelOpen = false"
+              class="md:hidden flex items-center justify-center w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-sm cursor-pointer"
+              :title="t('closeTool')"
+            >
+              &times;
+            </button>
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold shrink-0">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6M16 6v6M2 12h20M4 18h16v-8a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v8z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
-            <span>3</span>
-          </span>
-          <h1 class="text-sm font-bold text-white truncate">
-            {{ busLine?.name ?? t('busLine3Title') }}
-          </h1>
-        </div>
-
         <!-- Direction Switcher -->
-        <div class="grid grid-cols-2 gap-1 mt-2 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+        <div class="grid grid-cols-2 gap-1 p-1 bg-slate-950/90 rounded-xl border border-slate-800">
           <button
             type="button"
             @click="switchDirection('outbound')"
             :class="[
-              'py-1 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate',
+              'py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate',
               direction === 'outbound'
                 ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200 border border-transparent',
@@ -1967,7 +1869,7 @@ onBeforeUnmount(() => {
             type="button"
             @click="switchDirection('return')"
             :class="[
-              'py-1 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate',
+              'py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate',
               direction === 'return'
                 ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200 border border-transparent',
@@ -1982,12 +1884,12 @@ onBeforeUnmount(() => {
           type="button"
           @click="showSavesPanel = !showSavesPanel"
           :class="[
-            'w-full mt-2 px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] transition cursor-pointer',
+            'w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] transition cursor-pointer',
             showSavesPanel
               ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-100'
               : isCustomRoute || isNewLine
                 ? 'bg-amber-500/10 hover:bg-amber-500/15 border-amber-500/40 text-amber-200'
-                : 'bg-slate-950/80 hover:bg-slate-800/80 border-slate-800 text-slate-200',
+                : 'bg-slate-950/85 hover:bg-slate-800/80 border-slate-800 text-slate-200',
           ]"
         >
           <div class="flex items-center gap-2 min-w-0">
@@ -2008,14 +1910,8 @@ onBeforeUnmount(() => {
           </div>
         </button>
 
-        <p class="text-[11px] text-slate-400 mt-1.5">
-          {{ currentSim?.totalLengthKm ?? '—' }} {{ t('km') }} &bull;
-          <span class="text-slate-200 font-semibold">{{ stops.length }}</span> {{ t('stopsCount') }}
-          <span class="text-slate-500">{{ t('baseCount', { count: baselineStops.length }) }}</span>
-        </p>
-
         <!-- Global Traffic Condition Switcher -->
-        <div class="grid grid-cols-3 gap-1 mt-2.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+        <div class="grid grid-cols-3 gap-1 p-1 bg-slate-950/90 rounded-xl border border-slate-800">
           <button
             v-for="m in ([
               { id: 'live', label: t('speedModeLive') },
@@ -2026,50 +1922,11 @@ onBeforeUnmount(() => {
             type="button"
             @click="speedMode = m.id"
             :class="[
-              'py-1 px-2 rounded-lg text-[11px] font-medium transition cursor-pointer',
-              speedMode === m.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200',
+              'py-1.5 px-2 rounded-lg text-[11px] font-medium transition cursor-pointer',
+              speedMode === m.id ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200',
             ]"
           >
             {{ m.label }}
-          </button>
-        </div>
-
-        <!-- Mobile-only tool buttons (hidden on md+ where top floating pill is shown) -->
-        <div class="grid grid-cols-5 gap-1 mt-2.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800 md:hidden">
-          <button
-            type="button"
-            @click="toggleClickMode('pin-start')"
-            :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'pin-start' ? 'bg-amber-500/25 text-amber-200' : 'text-slate-400']"
-          >
-            {{ t('toolPinA') }}
-          </button>
-          <button
-            type="button"
-            @click="toggleClickMode('pin-end')"
-            :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'pin-end' ? 'bg-rose-500/25 text-rose-200' : 'text-slate-400']"
-          >
-            {{ t('toolPinB') }}
-          </button>
-          <button
-            type="button"
-            @click="toggleClickMode('add-stop')"
-            :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'add-stop' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400']"
-          >
-            {{ t('toolAddStopShort') }}
-          </button>
-          <button
-            type="button"
-            @click="toggleClickMode('mark-lane')"
-            :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'mark-lane' ? 'bg-emerald-500/25 text-emerald-200' : 'text-slate-400']"
-          >
-            {{ t('toolAddLaneShort') }}
-          </button>
-          <button
-            type="button"
-            @click="toggleClickMode('edit-route')"
-            :class="['py-1 rounded-lg text-[10px] font-semibold', clickMode === 'edit-route' ? 'bg-amber-500/25 text-amber-200' : 'text-slate-400']"
-          >
-            {{ t('toolRoute') }}
           </button>
         </div>
       </div>
@@ -2180,7 +2037,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Hero Comparison Card: Full Line vs A -> B Trip -->
-      <div class="pointer-events-auto bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl p-3.5 shadow-2xl space-y-2.5">
+      <div class="pointer-events-auto bg-slate-900/94 backdrop-blur-xl border border-slate-800 rounded-2xl p-4 shadow-2xl space-y-3">
         <div class="grid grid-cols-2 gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
           <button
             type="button"
@@ -2231,24 +2088,24 @@ onBeforeUnmount(() => {
             </span>
           </div>
 
-          <div class="grid grid-cols-[1fr_auto_1fr_1px_1fr] items-center text-center bg-slate-950/75 border border-slate-800/80 rounded-xl px-2 py-2.5">
+          <div class="grid grid-cols-[1fr_auto_1fr_1px_1fr] items-center text-center bg-slate-950/80 border border-slate-800/80 rounded-xl px-2.5 py-3">
             <div>
-              <div class="text-[10px] text-slate-400 uppercase">{{ t('before') }}</div>
-              <div class="text-base font-bold text-slate-300 font-mono tabular-nums">
+              <div class="text-[10px] text-slate-400 uppercase tracking-wider">{{ t('before') }}</div>
+              <div class="text-lg font-bold text-slate-300 font-mono tabular-nums mt-0.5">
                 {{ baselineSim.totalRouteTimeMin }}<span class="text-[10px] font-normal text-slate-500">{{ t('minShort') }}</span>
               </div>
             </div>
-            <span class="text-slate-600 text-xs px-0.5">&rarr;</span>
+            <span class="text-slate-600 text-xs px-1">&rarr;</span>
             <div>
-              <div class="text-[10px] text-slate-400 uppercase">{{ t('after') }}</div>
-              <div :class="['text-base font-bold font-mono tabular-nums', routeDeltaMin < 0 ? 'text-emerald-300' : routeDeltaMin > 0 ? 'text-rose-300' : 'text-white']">
+              <div class="text-[10px] text-slate-400 uppercase tracking-wider">{{ t('after') }}</div>
+              <div :class="['text-lg font-bold font-mono tabular-nums mt-0.5', routeDeltaMin < 0 ? 'text-emerald-300' : routeDeltaMin > 0 ? 'text-rose-300' : 'text-white']">
                 {{ currentSim.totalRouteTimeMin }}<span class="text-[10px] font-normal text-slate-400">{{ t('minShort') }}</span>
               </div>
             </div>
-            <div class="h-7 bg-slate-800/90 mx-1"></div>
+            <div class="h-8 bg-slate-800/90 mx-1.5"></div>
             <div>
-              <div class="text-[10px] text-slate-400 uppercase">{{ t('avgSpeed') }}</div>
-              <div class="text-base font-bold text-sky-300 font-mono tabular-nums">
+              <div class="text-[10px] text-slate-400 uppercase tracking-wider">{{ t('avgSpeed') }}</div>
+              <div class="text-lg font-bold text-sky-300 font-mono tabular-nums mt-0.5">
                 {{ currentSim.avgSpeedKmh }}<span class="text-[10px] font-normal text-slate-400"> {{ t('kmh') }}</span>
               </div>
             </div>
@@ -2390,12 +2247,260 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </div>
+    </aside>
 
-    <!-- Floating Top-Right Tool Inspector (only shown when Stop, Bus Lane, Signal, or Route is active) -->
+    <!-- Map Canvas & Floating Map Overlays -->
+    <div class="relative flex-1 h-full min-w-0">
+      <!-- Full-bleed Leaflet Map -->
+      <div ref="mapContainer" class="w-full h-full z-0"></div>
+
+      <!-- Mobile Floating Tool Strip & Controls Button (< md) -->
+      <div class="md:hidden absolute top-3 left-3 right-3 z-20 flex flex-col gap-2 pointer-events-none">
+        <div class="flex items-center gap-1.5">
+          <div class="pointer-events-auto flex-1 flex items-center gap-1 p-1 rounded-2xl bg-slate-900/92 backdrop-blur-xl border border-slate-700/80 shadow-xl overflow-x-auto">
+            <button
+              type="button"
+              @click="toggleClickMode('pin-start')"
+              :class="[
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer',
+                clickMode === 'pin-start' ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50' : 'text-slate-300 border border-transparent',
+              ]"
+            >
+              <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span>{{ t('toolPinA') }}</span>
+            </button>
+            <button
+              type="button"
+              @click="toggleClickMode('pin-end')"
+              :class="[
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer',
+                clickMode === 'pin-end' ? 'bg-rose-500/25 text-rose-200 border border-rose-500/50' : 'text-slate-300 border border-transparent',
+              ]"
+            >
+              <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
+              <span>{{ t('toolPinB') }}</span>
+            </button>
+            <button
+              type="button"
+              @click="toggleClickMode('add-stop')"
+              :class="[
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer',
+                clickMode === 'add-stop' ? 'bg-sky-500/25 text-sky-200 border border-sky-500/50' : 'text-slate-300 border border-transparent',
+              ]"
+            >
+              <svg class="w-3.5 h-3.5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="10" rx="2"/><path d="M12 13v8M9 21h6M9 8h6"/></svg>
+              <span>{{ t('toolStop') }}</span>
+            </button>
+            <button
+              type="button"
+              @click="toggleClickMode('mark-lane')"
+              :class="[
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer',
+                clickMode === 'mark-lane' ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/50' : 'text-slate-300 border border-transparent',
+              ]"
+            >
+              <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5M16 5l4 14M12 6v2m0 4v2m0 4v2"/></svg>
+              <span>{{ t('toolBusLane') }}</span>
+            </button>
+            <button
+              type="button"
+              @click="toggleClickMode('add-signal')"
+              :class="[
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer',
+                clickMode === 'add-signal' ? 'bg-violet-500/25 text-violet-200 border border-violet-500/50' : 'text-slate-300 border border-transparent',
+              ]"
+            >
+              <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/></svg>
+              <span>{{ t('toolSignal') }}</span>
+            </button>
+            <button
+              type="button"
+              @click="toggleClickMode('edit-route')"
+              :class="[
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer',
+                clickMode === 'edit-route' ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50' : 'text-slate-300 border border-transparent',
+              ]"
+            >
+              <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+              <span>{{ t('toolRoute') }}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            @click="mobilePanelOpen = !mobilePanelOpen"
+            class="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-2xl bg-slate-900/92 backdrop-blur-xl border border-slate-700/80 text-slate-200 shadow-xl shrink-0 cursor-pointer"
+            :title="mobilePanelOpen ? t('collapseSidebar') : t('expandSidebar')"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <!-- Mobile Contextual Hint Pill when marking a Bus Lane -->
+        <div
+          v-if="clickMode === 'mark-lane'"
+          class="pointer-events-auto self-center inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/92 backdrop-blur-xl border border-emerald-500/40 text-[11px] text-emerald-300 shadow-xl"
+        >
+          <span>{{ pendingLaneStart ? t('hintLaneEnd') : t('hintLaneStart') }}</span>
+          <button
+            v-if="pendingLaneStart"
+            type="button"
+            @click="pendingLaneStart = null"
+            class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-600 text-[10px] text-slate-200 cursor-pointer"
+          >
+            {{ t('cancel') }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Floating Top-Center Map Tool Pill (Desktop: centered over map area) -->
+      <div
+        :class="[
+          'hidden md:flex flex-col items-center gap-2 absolute top-4 left-4 z-20 pointer-events-none transition-all',
+          clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal' || clickMode === 'edit-route' ? 'right-[330px]' : 'right-4',
+        ]"
+      >
+        <div class="pointer-events-auto inline-flex items-center gap-1 p-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-xl border border-slate-700/80 shadow-2xl">
+          <button
+            type="button"
+            @click="toggleClickMode('pin-start')"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+              clickMode === 'pin-start'
+                ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+            ]"
+          >
+            <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span>{{ t('toolPinA') }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="toggleClickMode('pin-end')"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+              clickMode === 'pin-end'
+                ? 'bg-rose-500/25 text-rose-200 border border-rose-500/50 shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+            ]"
+          >
+            <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
+            <span>{{ t('toolPinB') }}</span>
+          </button>
+
+          <div class="w-px h-5 bg-slate-700/80 mx-0.5"></div>
+
+          <button
+            type="button"
+            @click="toggleClickMode('add-stop')"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+              clickMode === 'add-stop'
+                ? 'bg-sky-500/25 text-sky-200 border border-sky-500/50 shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+            ]"
+          >
+            <svg class="w-3.5 h-3.5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="10" rx="2"/><path d="M12 13v8M9 21h6M9 8h6"/></svg>
+            <span>{{ t('toolStop') }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="toggleClickMode('mark-lane')"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+              clickMode === 'mark-lane'
+                ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/50 shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+            ]"
+          >
+            <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5M16 5l4 14M12 6v2m0 4v2m0 4v2"/></svg>
+            <span>{{ t('toolBusLane') }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="toggleClickMode('add-signal')"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+              clickMode === 'add-signal'
+                ? 'bg-violet-500/25 text-violet-200 border border-violet-500/50 shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+            ]"
+          >
+            <svg class="w-3.5 h-3.5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/></svg>
+            <span>{{ t('toolSignal') }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="toggleClickMode('edit-route')"
+            :class="[
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer',
+              clickMode === 'edit-route'
+                ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800/80 hover:text-white border border-transparent',
+            ]"
+          >
+            <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+            <span>{{ t('toolRoute') }}</span>
+          </button>
+        </div>
+
+        <!-- Contextual Hint Pill when marking a Bus Lane -->
+        <div
+          v-if="clickMode === 'mark-lane'"
+          class="pointer-events-auto inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-slate-900/92 backdrop-blur-xl border border-emerald-500/40 text-xs text-emerald-300 shadow-xl"
+        >
+          <span>{{ pendingLaneStart ? t('hintLaneEnd') : t('hintLaneStart') }}</span>
+          <button
+            v-if="pendingLaneStart"
+            type="button"
+            @click="pendingLaneStart = null"
+            class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 cursor-pointer"
+          >
+            {{ t('cancel') }}
+          </button>
+        </div>
+      </div>
+
+    <!-- Mobile Floating Bottom KPI Pill (when drawer & inspector are closed on < md) -->
+    <button
+      v-if="!mobilePanelOpen && currentSim && baselineSim && clickMode !== 'add-stop' && clickMode !== 'mark-lane' && clickMode !== 'add-signal' && clickMode !== 'edit-route'"
+      type="button"
+      @click="mobilePanelOpen = true"
+      class="md:hidden absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-900/94 backdrop-blur-xl border border-slate-700/80 shadow-2xl cursor-pointer"
+    >
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="flex items-baseline gap-1.5 font-mono tabular-nums">
+          <span class="text-xs text-slate-400">{{ baselineSim.totalRouteTimeMin }}{{ t('minShort') }}</span>
+          <span class="text-slate-600 text-xs">&rarr;</span>
+          <span :class="['text-base font-bold', routeDeltaMin < 0 ? 'text-emerald-300' : routeDeltaMin > 0 ? 'text-rose-300' : 'text-white']">
+            {{ currentSim.totalRouteTimeMin }}{{ t('minShort') }}
+          </span>
+        </div>
+        <span
+          v-if="routeDeltaMin !== 0"
+          :class="[
+            'px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums',
+            routeDeltaMin < 0 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-rose-500/20 text-rose-300 border border-rose-500/40',
+          ]"
+        >
+          {{ routeDeltaMin > 0 ? '+' : '' }}{{ routeDeltaMin }}{{ t('minShort') }} ({{ routeDeltaPct > 0 ? '+' : '' }}{{ routeDeltaPct }}%)
+        </span>
+        <span v-else class="text-[11px] text-slate-400 truncate">{{ t('baseline') }}</span>
+      </div>
+      <div class="flex items-center gap-1 text-[11px] font-semibold text-sky-300 shrink-0">
+        <span>{{ currentSim.avgSpeedKmh }} {{ t('kmh') }}</span>
+        <svg class="w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+      </div>
+    </button>
+
+    <!-- Floating Top-Right Tool Inspector (Desktop: top-right; Mobile: bottom sheet) -->
     <div
       v-if="clickMode === 'add-stop' || clickMode === 'mark-lane' || clickMode === 'add-signal' || clickMode === 'edit-route'"
-      class="absolute top-4 right-4 z-20 w-[300px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto dark-scroll pointer-events-auto bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl p-3.5 shadow-2xl space-y-3"
+      class="absolute bottom-3 left-3 right-3 max-h-[46dvh] md:bottom-auto md:left-auto md:top-4 md:right-4 z-20 md:w-[310px] md:max-h-[calc(100dvh-5rem)] overflow-y-auto dark-scroll pointer-events-auto bg-slate-900/94 backdrop-blur-xl border border-slate-800 rounded-2xl p-3.5 shadow-2xl space-y-3"
     >
       <div class="flex items-center justify-between pb-2 border-b border-slate-800">
         <div class="flex items-center gap-1.5 text-xs font-bold">
@@ -2911,8 +3016,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Minimal Floating Map Legend (Bottom Center-Right) -->
-    <div class="hidden md:flex items-center gap-4 absolute bottom-4 left-[372px] z-20 px-3.5 py-2 rounded-full bg-slate-900/88 backdrop-blur-xl border border-slate-800 text-[11px] text-slate-300 shadow-xl pointer-events-auto">
+    <!-- Minimal Floating Map Legend (Bottom Left of Map) -->
+    <div class="hidden md:flex items-center gap-4 absolute bottom-4 left-4 z-20 px-3.5 py-2 rounded-full bg-slate-900/88 backdrop-blur-xl border border-slate-800 text-[11px] text-slate-300 shadow-xl pointer-events-auto">
       <span class="flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-sky-400"></span>{{ t('legendRoute') }}</span>
       <span class="flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-emerald-400"></span>{{ t('legendBusLane') }}</span>
       <span class="flex items-center gap-1.5">
@@ -2937,6 +3042,7 @@ onBeforeUnmount(() => {
       class="absolute top-4 right-4 z-30 bg-rose-950/90 border border-rose-700 rounded-xl px-4 py-2 text-xs text-rose-200 shadow-xl"
     >
       {{ error }}
+    </div>
     </div>
   </div>
 </template>

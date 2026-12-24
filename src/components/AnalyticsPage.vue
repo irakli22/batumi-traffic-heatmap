@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import LanguageSwitcher from './LanguageSwitcher.vue'
 import { useI18n } from '../i18n'
 import type {
   Corridor,
+  CorridorComparison,
   Granularity,
   AnalyticsHistoryResponse,
   PeriodComparisonResponse,
@@ -13,14 +13,27 @@ const { t } = useI18n()
 
 const props = defineProps<{
   corridors: Corridor[]
+  comparisonItems: CorridorComparison[]
 }>()
 
 const emit = defineEmits<{
   (e: 'backToMap'): void
   (e: 'focusCorridorOnMap', corridorId: string): void
+  (e: 'jumpToPreset', preset: 'dry-rush' | 'rainy-rush'): void
 }>()
 
-const activeTab = ref<'explorer' | 'reconstruction'>('explorer')
+const activeTab = ref<'explorer' | 'reconstruction' | 'rain'>('explorer')
+
+// --- Tab 3: Dry vs Rainy computed ---
+const avgCityDrop = computed(() => {
+  if (props.comparisonItems.length === 0) return 0
+  const sum = props.comparisonItems.reduce((acc, i) => acc + i.rain_drop_percent, 0)
+  return Number((sum / props.comparisonItems.length).toFixed(1))
+})
+
+const worstRainCorridor = computed(() => {
+  return props.comparisonItems[0] ?? null
+})
 
 // --- Tab 1: Historical Explorer state ---
 const granularity = ref<Granularity>('day')
@@ -359,65 +372,64 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="w-screen h-screen overflow-y-auto bg-slate-950 text-slate-100 select-text">
-    <!-- Sticky Header -->
-    <header class="sticky top-0 z-30 bg-slate-950/92 backdrop-blur-xl border-b border-slate-800 px-6 py-4">
-      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
-          <button
-            type="button"
-            @click="emit('backToMap')"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
-          >
-            <span>←</span>
-            <span>{{ t('liveHeatmapBack') }}</span>
-          </button>
-          <div>
-            <h1 class="text-lg font-bold text-white tracking-tight">
-              {{ t('analyticsTitle') }}
-            </h1>
-            <p class="text-xs text-slate-400">
-              {{ t('analyticsSubtitle1') }} <span class="text-emerald-300 font-semibold">{{ t('analyticsSubtitleDaytime') }}</span> {{ t('analyticsSubtitle2') }}
-              <span class="text-amber-300 font-semibold">{{ t('analyticsSubtitlePeak') }}</span> {{ t('analyticsSubtitle3') }}
-              <span class="text-indigo-300 font-semibold">{{ t('analyticsSubtitleNight') }}</span> {{ t('analyticsSubtitle4') }}
-            </p>
-          </div>
+  <div class="w-full h-full overflow-y-auto bg-slate-950 text-slate-100 select-text">
+    <!-- Sticky Sub-Header -->
+    <header class="sticky top-0 z-30 bg-slate-950/92 backdrop-blur-xl border-b border-slate-800 px-3 py-3 sm:px-6 sm:py-3.5">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-bold text-white tracking-tight truncate">
+            {{ t('analyticsTitle') }}
+          </h1>
+          <p class="hidden sm:block text-xs text-slate-400">
+            {{ t('analyticsSubtitle1') }} <span class="text-emerald-300 font-semibold">{{ t('analyticsSubtitleDaytime') }}</span> {{ t('analyticsSubtitle2') }}
+            <span class="text-amber-300 font-semibold">{{ t('analyticsSubtitlePeak') }}</span> {{ t('analyticsSubtitle3') }}
+            <span class="text-indigo-300 font-semibold">{{ t('analyticsSubtitleNight') }}</span> {{ t('analyticsSubtitle4') }}
+          </p>
         </div>
 
-        <!-- Mode Switcher & Language Switcher -->
-        <div class="flex items-center gap-2.5">
-          <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
-            <button
-              type="button"
-              @click="activeTab = 'explorer'"
-              :class="[
-                'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
-                activeTab === 'explorer'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'text-slate-400 hover:text-white',
-              ]"
-            >
-              {{ t('tabExplorer') }}
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'reconstruction'"
-              :class="[
-                'px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer',
-                activeTab === 'reconstruction'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                  : 'text-slate-400 hover:text-white',
-              ]"
-            >
-              {{ t('tabReconstruction') }}
-            </button>
-          </div>
-          <LanguageSwitcher />
+        <!-- Mode Switcher -->
+        <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800 w-full sm:w-auto">
+          <button
+            type="button"
+            @click="activeTab = 'explorer'"
+            :class="[
+              'flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer',
+              activeTab === 'explorer'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : 'text-slate-400 hover:text-white',
+            ]"
+          >
+            {{ t('tabExplorer') }}
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'reconstruction'"
+            :class="[
+              'flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer',
+              activeTab === 'reconstruction'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                : 'text-slate-400 hover:text-white',
+            ]"
+          >
+            {{ t('tabReconstruction') }}
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'rain'"
+            :class="[
+              'flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer',
+              activeTab === 'rain'
+                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                : 'text-slate-400 hover:text-white',
+            ]"
+          >
+            {{ t('navDryVsRainy') }}
+          </button>
         </div>
       </div>
     </header>
 
-    <main class="max-w-7xl mx-auto px-6 py-6 space-y-6">
+    <main class="max-w-7xl mx-auto px-3 py-4 sm:px-6 sm:py-6 space-y-4 sm:space-y-6">
       <!-- ==================== TAB 1: HISTORICAL EXPLORER ==================== -->
       <template v-if="activeTab === 'explorer'">
         <!-- Filter Controls Bar -->
@@ -786,7 +798,7 @@ onMounted(() => {
       </template>
 
       <!-- ==================== TAB 2: BEFORE VS AFTER RECONSTRUCTION ==================== -->
-      <template v-else>
+      <template v-else-if="activeTab === 'reconstruction'">
         <section class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -999,6 +1011,123 @@ onMounted(() => {
                 </tr>
               </tbody>
             </table>
+          </div>
+        </section>
+      </template>
+
+      <!-- ==================== TAB 3: DRY VS RAINY ANALYSIS ==================== -->
+      <template v-else>
+        <section class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-lg">☀️ vs ⛈️</span>
+              <h2 class="text-sm sm:text-base font-bold text-white">
+                {{ t('rainModalTitle') }}
+              </h2>
+            </div>
+            <p class="text-xs text-slate-400 mt-1">
+              {{ t('rainModalSubtitlePrefix') }} (<span class="font-mono text-slate-300">08:00–10:00</span> &amp;
+              <span class="font-mono text-slate-300">17:00–19:30</span>) {{ t('rainModalSubtitleDry') }}
+              {{ t('rainModalSubtitleVs') }}
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('citywideRainSlowdown') }}</div>
+              <div class="text-2xl font-bold font-mono text-sky-400 mt-1">
+                -{{ avgCityDrop }}%
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">{{ t('avgSpeedLossRain') }}</div>
+            </div>
+
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('mostRainSensitive') }}</div>
+              <div class="text-sm font-bold text-white truncate mt-1">
+                {{ worstRainCorridor?.corridor_name ?? 'Bagrationi St' }}
+              </div>
+              <div class="text-xs font-mono text-red-400 font-semibold mt-0.5">
+                {{ t('slowerInRain', { pct: worstRainCorridor?.rain_drop_percent ?? 0 }) }}
+              </div>
+            </div>
+
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-2">
+              <div class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('instantMapPresets') }}</div>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  @click="emit('jumpToPreset', 'dry-rush')"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold transition cursor-pointer"
+                >
+                  {{ t('dry1800') }}
+                </button>
+                <button
+                  type="button"
+                  @click="emit('jumpToPreset', 'rainy-rush')"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-semibold transition cursor-pointer"
+                >
+                  {{ t('rain1800') }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-2.5">
+          <div
+            v-for="row in comparisonItems"
+            :key="row.corridor_id"
+            @click="emit('focusCorridorOnMap', row.corridor_id)"
+            class="p-3 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800/90 transition cursor-pointer"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold text-white">{{ row.corridor_name }}</span>
+                <span class="text-[11px] text-slate-400 font-mono">
+                  {{ t('observedMaxLabel', { speed: row.free_flow_speed }) }}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-3 text-xs font-mono">
+                <span class="text-amber-300">
+                  ☀️ {{ t('dryShort') }} <strong>{{ row.dry_avg_speed }}</strong> {{ t('kmh') }}
+                </span>
+                <span class="text-sky-300">
+                  ⛈️ {{ t('rainShort') }} <strong>{{ row.rainy_avg_speed }}</strong> {{ t('kmh') }}
+                </span>
+                <span
+                  class="px-2 py-0.5 rounded-full font-bold bg-red-500/15 text-red-400 border border-red-500/30"
+                >
+                  -{{ row.rain_drop_percent }}%
+                </span>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-2">
+                <span class="w-14 text-[10px] uppercase text-slate-400">{{ t('dryBarLabel') }}</span>
+                <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    class="h-full bg-amber-400 rounded-full"
+                    :style="{
+                      width: `${Math.min(100, Math.round((row.dry_avg_speed / row.free_flow_speed) * 100))}%`,
+                    }"
+                  ></div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <span class="w-14 text-[10px] uppercase text-sky-400">{{ t('rainyBarLabel') }}</span>
+                <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    class="h-full bg-sky-400 rounded-full"
+                    :style="{
+                      width: `${Math.min(100, Math.round((row.rainy_avg_speed / row.free_flow_speed) * 100))}%`,
+                    }"
+                  ></div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </template>

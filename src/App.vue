@@ -3,7 +3,6 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import TrafficMap from './components/TrafficMap.vue'
 import TimelapseBar from './components/TimelapseBar.vue'
 import BottlenecksSidebar from './components/BottlenecksSidebar.vue'
-import RainComparisonModal from './components/RainComparisonModal.vue'
 import AnalyticsPage from './components/AnalyticsPage.vue'
 import BusSimulatorPage from './components/BusSimulatorPage.vue'
 import LanguageSwitcher from './components/LanguageSwitcher.vue'
@@ -30,8 +29,7 @@ const selectedSlotIndex = ref<number>(36) // Default to 18:00 evening rush hour 
 const selectedCorridorId = ref<string | null>(null)
 
 const comparisonItems = ref<CorridorComparison[]>([])
-const showComparisonModal = ref<boolean>(false)
-const presentationMode = ref<boolean>(false)
+const showMobileLegend = ref<boolean>(false)
 function parseViewFromHash(): 'map' | 'analytics' | 'bus' {
   const h = window.location.hash
   if (h.startsWith('#bus')) return 'bus'
@@ -119,6 +117,7 @@ function jumpToHour(targetTime: string) {
 }
 
 async function handleJumpToPreset(preset: 'dry-rush' | 'rainy-rush') {
+  activeView.value = 'map'
   if (preset === 'dry-rush') {
     const dryDay = dates.value.find((d) => d.max_rain_mm === 0)
     if (dryDay && dryDay.date !== selectedDate.value) {
@@ -134,7 +133,6 @@ async function handleJumpToPreset(preset: 'dry-rush' | 'rainy-rush') {
     }
     jumpToHour('18:00')
   }
-  showComparisonModal.value = false
 }
 
 async function fetchDayData(date: string) {
@@ -228,161 +226,212 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AnalyticsPage
-    v-if="activeView === 'analytics'"
-    :corridors="corridors"
-    @back-to-map="activeView = 'map'"
-    @focus-corridor-on-map="handleSelectAndFocusCorridor"
-  />
-
-  <BusSimulatorPage
-    v-else-if="activeView === 'bus'"
-    :corridors="corridorSnapshots"
-    :time-label="currentTimeLabel"
-    :date-label="dayData?.date ?? selectedDate"
-    @back-to-map="activeView = 'map'"
-  />
-
-  <div v-show="activeView === 'map'" class="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none">
-    <!-- Full-screen Interactive Leaflet Dark Map -->
-    <TrafficMap
-      ref="mapRef"
-      :corridors="corridorSnapshots"
-      :selected-corridor-id="selectedCorridorId"
-      @select-corridor="(id) => (selectedCorridorId = id)"
-    />
-
-    <!-- Top-Left Title, Action Buttons & Congestion Color Legend Overlay -->
-    <div class="absolute top-4 left-4 z-20 flex flex-col gap-3 pointer-events-auto max-w-sm">
-      <div class="bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl px-4 py-3 shadow-2xl">
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-            <h1 class="text-base font-bold tracking-tight text-white truncate">
-              {{ t('appTitle') }}
-            </h1>
-          </div>
-          <LanguageSwitcher />
+  <div class="flex flex-col w-screen h-[100dvh] overflow-hidden bg-slate-950 text-slate-100 select-none">
+    <!-- Unified Top Navigation Bar -->
+    <header class="h-14 shrink-0 z-40 bg-slate-950/95 backdrop-blur-xl border-b border-slate-800/90 px-3 sm:px-5 flex items-center justify-between gap-3">
+      <!-- Brand & Live Snapshot -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500/20 to-sky-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
         </div>
-
-        <p class="text-xs text-slate-400 mt-1">
-          {{ t('activeCorridorsSnapshot', { count: corridors.length }) }}
-          <span class="text-slate-200 font-mono font-semibold">{{ dayData?.date }} {{ currentTimeLabel }}</span>
-        </p>
-
-        <!-- Pitch Action Toolbar (hidden when Presentation Mode is active) -->
-        <div v-if="!presentationMode" class="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-800/90">
-          <button
-            type="button"
-            @click="activeView = 'analytics'"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
-          >
-            <span>📊</span>
-            <span>{{ t('historicalReconstructionBtn') }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="activeView = 'bus'"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold transition cursor-pointer"
-          >
-            <span>🚌</span>
-            <span>{{ t('busSimulatorBtn') }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="showComparisonModal = true"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-semibold transition cursor-pointer"
-          >
-            <span>☀️ vs ⛈️</span>
-            <span>{{ t('dryVsRainyBtn') }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="presentationMode = true"
-            :title="t('presentationModeTitle')"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium transition cursor-pointer"
-          >
-            <span>📽️</span>
-            <span>{{ t('presentationModeBtn') }}</span>
-          </button>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-[15px] font-bold tracking-tight text-white truncate">
+            {{ t('appTitle') }}
+          </h1>
+          <p class="hidden xl:block text-[11px] text-slate-400 leading-tight">
+            {{ t('activeCorridorsSnapshot', { count: corridors.length }) }}
+            <span class="text-slate-200 font-mono font-semibold">{{ dayData?.date }} {{ currentTimeLabel }}</span>
+          </p>
         </div>
       </div>
 
-      <!-- Congestion Ratio Legend -->
-      <div class="bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-4 py-3 shadow-xl">
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          {{ t('legendTitle') }}
-        </div>
-        <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#22c55e]"></span>
-            <span class="text-slate-200">{{ t('levelFreeFlow') }} <span class="text-slate-400">{{ t('legendFreeFlowRange') }}</span></span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#eab308]"></span>
-            <span class="text-slate-200">{{ t('levelModerate') }} <span class="text-slate-400">{{ t('legendModerateRange') }}</span></span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#f97316]"></span>
-            <span class="text-slate-200">{{ t('levelHeavy') }} <span class="text-slate-400">{{ t('legendHeavyRange') }}</span></span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-1.5 rounded-full bg-[#ef4444]"></span>
-            <span class="text-slate-200">{{ t('levelGridlock') }} <span class="text-slate-400">{{ t('legendGridlockRange') }}</span></span>
-          </div>
-        </div>
+      <!-- Desktop Center Segmented Navigation -->
+      <nav class="hidden md:flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800/90 shrink-0">
+        <button
+          type="button"
+          @click="activeView = 'map'"
+          :class="[
+            'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap',
+            activeView === 'map'
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+              : 'text-slate-400 hover:text-white border border-transparent',
+          ]"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg>
+          <span>{{ t('navMap') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeView = 'bus'"
+          :class="[
+            'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap',
+            activeView === 'bus'
+              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+              : 'text-slate-400 hover:text-white border border-transparent',
+          ]"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6M16 6v6M2 12h20M4 18h16v-8a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v8z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+          <span>{{ t('navBus') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeView = 'analytics'"
+          :class="[
+            'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap',
+            activeView === 'analytics'
+              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 shadow-sm'
+              : 'text-slate-400 hover:text-white border border-transparent',
+          ]"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          <span>{{ t('navAnalytics') }}</span>
+        </button>
+      </nav>
+
+      <!-- Right Utility Actions -->
+      <div class="flex items-center gap-2 shrink-0">
+        <LanguageSwitcher />
       </div>
-    </div>
+    </header>
 
-    <!-- Subtle Exit Presentation Mode Pill -->
-    <button
-      v-if="presentationMode"
-      type="button"
-      @click="presentationMode = false"
-      class="fixed bottom-4 right-16 z-30 px-3 py-1.5 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-[11px] text-slate-300 hover:text-white backdrop-blur-md transition cursor-pointer pointer-events-auto"
-    >
-      {{ t('exitPresentationMode') }}
-    </button>
+    <!-- Main Workspace -->
+    <main class="relative flex-1 min-h-0 overflow-hidden">
+      <AnalyticsPage
+        v-if="activeView === 'analytics'"
+        :corridors="corridors"
+        :comparison-items="comparisonItems"
+        @back-to-map="activeView = 'map'"
+        @focus-corridor-on-map="handleSelectAndFocusCorridor"
+        @jump-to-preset="handleJumpToPreset"
+      />
 
-    <!-- Top-Right Top 5 Bottlenecks Sidebar -->
-    <BottlenecksSidebar
-      :corridors="corridorSnapshots"
-      :selected-corridor-id="selectedCorridorId"
-      :time-label="currentTimeLabel"
-      @select-corridor="handleSelectAndFocusCorridor"
-    />
+      <BusSimulatorPage
+        v-else-if="activeView === 'bus'"
+        :corridors="corridorSnapshots"
+        :time-label="currentTimeLabel"
+        :date-label="dayData?.date ?? selectedDate"
+        @back-to-map="activeView = 'map'"
+      />
 
-    <!-- Dry vs. Rainy Day Comparison Modal -->
-    <RainComparisonModal
-      :open="showComparisonModal"
-      :items="comparisonItems"
-      @close="showComparisonModal = false"
-      @select-corridor="handleSelectAndFocusCorridor"
-      @jump-to-preset="handleJumpToPreset"
-    />
+      <div v-show="activeView === 'map'" class="relative w-full h-full overflow-hidden">
+        <!-- Full-bleed Interactive Leaflet Dark Map -->
+        <TrafficMap
+          ref="mapRef"
+          :corridors="corridorSnapshots"
+          :selected-corridor-id="selectedCorridorId"
+          @select-corridor="(id) => (selectedCorridorId = id)"
+        />
 
-    <!-- Loading / Error Banner -->
-    <div
-      v-if="loading || error"
-      class="fixed top-4 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 border border-slate-800 rounded-xl px-4 py-2 text-xs shadow-lg"
-    >
-      <span v-if="loading" class="text-slate-300 animate-pulse">{{ t('loadingCorridors') }}</span>
-      <span v-else-if="error" class="text-red-400">{{ error }}</span>
-    </div>
+        <!-- Minimal Floating Congestion Legend Pill (Top-Left) -->
+        <div class="absolute top-3 left-3 z-20 pointer-events-auto flex flex-col items-start gap-2">
+          <button
+            type="button"
+            @click="showMobileLegend = !showMobileLegend"
+            class="sm:hidden flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-xl border border-slate-700/80 text-[11px] font-semibold text-slate-200 shadow-lg cursor-pointer"
+          >
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span>{{ t('levelFreeFlow') }} / {{ t('levelGridlock') }}</span>
+          </button>
 
-    <!-- Bottom Floating 24-Hour Timelapse Slider & Weather Bar -->
-    <TimelapseBar
-      :dates="dates"
-      v-model:selected-date="selectedDate"
-      v-model:slot-index="selectedSlotIndex"
-      :total-slots="totalSlots"
-      :weather-slots="dayData?.weather ?? []"
-      :time-label="currentTimeLabel"
-      :current-weather="currentWeather"
-      :city-avg-ratio="cityAvgRatio"
-    />
+          <div
+            :class="[
+              'bg-slate-900/88 backdrop-blur-xl border border-slate-800/90 rounded-2xl sm:rounded-full px-3.5 py-2 shadow-xl text-[11px]',
+              showMobileLegend ? 'flex flex-col sm:flex-row gap-2 sm:gap-3.5' : 'hidden sm:flex items-center gap-3.5',
+            ]"
+          >
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+              <span class="w-2.5 h-2.5 rounded-full bg-[#22c55e]"></span>
+              <span class="text-slate-200 font-medium">{{ t('levelFreeFlow') }}</span>
+              <span class="text-slate-400">{{ t('legendFreeFlowRange') }}</span>
+            </div>
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+              <span class="w-2.5 h-2.5 rounded-full bg-[#eab308]"></span>
+              <span class="text-slate-200 font-medium">{{ t('levelModerate') }}</span>
+              <span class="text-slate-400">{{ t('legendModerateRange') }}</span>
+            </div>
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+              <span class="w-2.5 h-2.5 rounded-full bg-[#f97316]"></span>
+              <span class="text-slate-200 font-medium">{{ t('levelHeavy') }}</span>
+              <span class="text-slate-400">{{ t('legendHeavyRange') }}</span>
+            </div>
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+              <span class="w-2.5 h-2.5 rounded-full bg-[#ef4444]"></span>
+              <span class="text-slate-200 font-medium">{{ t('levelGridlock') }}</span>
+              <span class="text-slate-400">{{ t('legendGridlockRange') }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-Right Top 5 Bottlenecks Sidebar -->
+        <BottlenecksSidebar
+          :corridors="corridorSnapshots"
+          :selected-corridor-id="selectedCorridorId"
+          :time-label="currentTimeLabel"
+          @select-corridor="handleSelectAndFocusCorridor"
+        />
+
+        <!-- Loading / Error Banner -->
+        <div
+          v-if="loading || error"
+          class="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 border border-slate-800 rounded-xl px-4 py-2 text-xs shadow-lg"
+        >
+          <span v-if="loading" class="text-slate-300 animate-pulse">{{ t('loadingCorridors') }}</span>
+          <span v-else-if="error" class="text-red-400">{{ error }}</span>
+        </div>
+
+        <!-- Bottom Floating 24-Hour Timelapse Slider & Weather Bar -->
+        <TimelapseBar
+          :dates="dates"
+          v-model:selected-date="selectedDate"
+          v-model:slot-index="selectedSlotIndex"
+          :total-slots="totalSlots"
+          :weather-slots="dayData?.weather ?? []"
+          :time-label="currentTimeLabel"
+          :current-weather="currentWeather"
+          :city-avg-ratio="cityAvgRatio"
+        />
+      </div>
+    </main>
+
+    <!-- Mobile Bottom Navigation Bar (< md) -->
+    <nav class="md:hidden shrink-0 z-40 bg-slate-950/95 backdrop-blur-xl border-t border-slate-800/90 grid grid-cols-3 px-2 py-1.5">
+      <button
+        type="button"
+        @click="activeView = 'map'"
+        :class="[
+          'flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl text-[10px] font-semibold transition cursor-pointer',
+          activeView === 'map' ? 'text-emerald-300 bg-emerald-500/10' : 'text-slate-400',
+        ]"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg>
+        <span class="truncate max-w-full px-1">{{ t('navMap') }}</span>
+      </button>
+
+      <button
+        type="button"
+        @click="activeView = 'bus'"
+        :class="[
+          'flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl text-[10px] font-semibold transition cursor-pointer',
+          activeView === 'bus' ? 'text-amber-300 bg-amber-500/10' : 'text-slate-400',
+        ]"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6M16 6v6M2 12h20M4 18h16v-8a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v8z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+        <span class="truncate max-w-full px-1">{{ t('navBus') }}</span>
+      </button>
+
+      <button
+        type="button"
+        @click="activeView = 'analytics'"
+        :class="[
+          'flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl text-[10px] font-semibold transition cursor-pointer',
+          activeView === 'analytics' ? 'text-sky-300 bg-sky-500/10' : 'text-slate-400',
+        ]"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        <span class="truncate max-w-full px-1">{{ t('navAnalytics') }}</span>
+      </button>
+    </nav>
   </div>
 </template>

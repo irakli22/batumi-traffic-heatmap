@@ -15,7 +15,7 @@ const emit = defineEmits<{
   (e: 'selectCorridor', id: string): void
 }>()
 
-const isCollapsed = ref(false)
+const isCollapsed = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false)
 
 // Rank Top 5 slowest corridors by lowest ratio (highest delay %)
 const topBottlenecks = computed<CorridorSnapshot[]>(() => {
@@ -27,13 +27,16 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
 
 <template>
   <aside
-    class="fixed top-4 right-4 z-20 w-80 max-w-[calc(100vw-2rem)] pointer-events-auto transition-all duration-200"
+    :class="[
+      'absolute z-20 pointer-events-auto transition-all duration-200 md:top-3 md:right-3 md:bottom-auto md:left-auto md:w-80',
+      isCollapsed ? 'bottom-[116px] right-3 w-auto' : 'bottom-[116px] left-3 right-3 md:left-auto',
+    ]"
   >
     <div
       class="bg-slate-900/92 backdrop-blur-xl border border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
     >
       <!-- Sidebar Header -->
-      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800/80">
+      <div class="flex items-center justify-between gap-2 px-3 py-2.5 md:px-4 md:py-3 border-b border-slate-800/80">
         <div>
           <div class="flex items-center gap-2">
             <span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
@@ -41,7 +44,7 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
               {{ t('top5Bottlenecks') }}
             </h2>
           </div>
-          <p class="text-[11px] text-slate-400 mt-0.5">
+          <p v-show="!isCollapsed" class="text-[11px] text-slate-400 mt-0.5">
             {{ t('rankedByDropAt') }}
             <span class="font-mono text-slate-200">{{ timeLabel }}</span>
           </p>
@@ -67,7 +70,7 @@ const topBottlenecks = computed<CorridorSnapshot[]>(() => {
       </div>
 
       <!-- Ranked List -->
-      <div v-show="!isCollapsed" class="p-2.5 flex flex-col gap-2">
+      <div v-show="!isCollapsed" class="p-2.5 flex flex-col gap-2 max-h-[42dvh] md:max-h-none overflow-y-auto dark-scroll">
         <button
           v-for="(item, idx) in topBottlenecks"
           :key="item.id"

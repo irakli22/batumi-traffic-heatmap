@@ -277,23 +277,23 @@ const timeMarkers = computed(() => {
 
 <template>
   <div
-    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 w-[min(96vw,1060px)] pointer-events-auto"
+    class="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 w-[calc(100vw-1.5rem)] sm:w-[min(96vw,1160px)] pointer-events-auto"
   >
     <div
-      class="bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl px-5 py-4 shadow-2xl shadow-black/70"
+      class="bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl px-3 py-2.5 sm:px-5 sm:py-4 shadow-2xl shadow-black/70"
     >
-      <!-- Top Row: Date Picker, Playback Controls, Live Clock + Weather Pill (fixed single row on desktop) -->
-      <div class="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 mb-3.5">
+      <!-- Top Row: Date Picker, Playback Controls, Live Clock + Weather Pill -->
+      <div class="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 sm:gap-3 mb-2 sm:mb-3.5">
         <!-- Date Selector -->
         <div class="flex items-center gap-2 shrink-0">
-          <label for="date-picker" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <label for="date-picker" class="hidden sm:inline text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             {{ t('dateLabel') }}
           </label>
           <select
             id="date-picker"
             :value="selectedDate"
             @change="emit('update:selectedDate', ($event.target as HTMLSelectElement).value)"
-            class="bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-xs font-medium rounded-xl px-3 py-2 border border-slate-700 focus:outline-none focus:border-emerald-500 transition cursor-pointer"
+            class="max-w-[155px] sm:max-w-none truncate bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-[11px] sm:text-xs font-medium rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 border border-slate-700 focus:outline-none focus:border-emerald-500 transition cursor-pointer"
           >
             <option v-for="d in dates" :key="d.date" :value="d.date">
               {{ formatDateOption(d) }}
@@ -302,12 +302,12 @@ const timeMarkers = computed(() => {
         </div>
 
         <!-- Center Playback Buttons & Digital Clock -->
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             @click="stepBy(-1)"
             :title="t('previousHour')"
-            class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
+            class="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
@@ -317,7 +317,7 @@ const timeMarkers = computed(() => {
           <button
             type="button"
             @click="togglePlay"
-            class="w-28 justify-center flex items-center gap-2 px-3.5 py-2 rounded-xl font-semibold text-xs transition cursor-pointer shadow-md"
+            class="w-auto sm:min-w-[7rem] whitespace-nowrap justify-center flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl font-semibold text-xs transition cursor-pointer shadow-md"
             :class="
               isPlaying
                 ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
@@ -332,14 +332,14 @@ const timeMarkers = computed(() => {
             <svg v-else class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 24 24">
               <path d="M8 5v14l11-7z" />
             </svg>
-            <span>{{ isPlaying ? t('pause') : t('play24h') }}</span>
+            <span class="hidden sm:inline">{{ isPlaying ? t('pause') : t('play24h') }}</span>
           </button>
 
           <button
             type="button"
             @click="stepBy(1)"
             :title="t('nextHour')"
-            class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
+            class="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
@@ -351,23 +351,23 @@ const timeMarkers = computed(() => {
             type="button"
             @click="cycleSpeed"
             :title="t('playbackSpeedTitle')"
-            class="w-12 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-mono text-xs font-semibold transition cursor-pointer text-center"
+            class="w-10 sm:w-12 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-mono text-[11px] sm:text-xs font-semibold transition cursor-pointer text-center"
           >
             {{ currentSpeedOption.label }}
           </button>
 
           <!-- Big Timestamp Readout -->
           <div
-            class="w-20 text-center ml-1 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 font-mono text-lg font-bold tracking-wider text-white shadow-inner tabular-nums"
+            class="w-14 sm:w-20 text-center ml-0.5 sm:ml-1 py-1 sm:py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 font-mono text-sm sm:text-lg font-bold tracking-wider text-white shadow-inner tabular-nums"
           >
             {{ timeLabel }}
           </div>
         </div>
 
-        <!-- Weather Pill & City Speed Badge (Fixed width so changing text never shifts layout) -->
-        <div class="flex items-center gap-2 shrink-0">
+        <!-- Weather Pill & City Speed Badge -->
+        <div class="hidden sm:flex items-center gap-2 min-w-0 max-w-full">
           <div
-            class="w-[245px] justify-center flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap"
+            class="w-auto max-w-full min-w-0 justify-center flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap"
             :class="
               weatherInfo.isHeavyRain
                 ? 'bg-sky-950/80 border-sky-500/60 text-sky-200'
@@ -377,18 +377,18 @@ const timeMarkers = computed(() => {
             "
           >
             <span class="text-base leading-none shrink-0">{{ weatherInfo.icon }}</span>
-            <div class="flex items-center gap-1.5 tabular-nums">
-              <span class="font-bold text-white">{{ weatherInfo.temp }}</span>
-              <span class="text-slate-400">•</span>
-              <span :class="weatherInfo.isRaining ? 'text-sky-300 font-semibold' : 'text-slate-300'">
+            <div class="flex items-center gap-1.5 tabular-nums min-w-0">
+              <span class="font-bold text-white shrink-0">{{ weatherInfo.temp }}</span>
+              <span class="text-slate-400 shrink-0">•</span>
+              <span class="shrink-0" :class="weatherInfo.isRaining ? 'text-sky-300 font-semibold' : 'text-slate-300'">
                 {{ weatherInfo.rain }}
               </span>
-              <span class="text-slate-400">({{ weatherInfo.label }})</span>
+              <span class="hidden sm:inline text-slate-400 truncate max-w-[180px]">({{ weatherInfo.label }})</span>
             </div>
           </div>
 
           <div
-            class="w-[128px] justify-center hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/70 border border-slate-700/80 text-xs whitespace-nowrap tabular-nums"
+            class="w-auto shrink-0 hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/70 border border-slate-700/80 text-xs whitespace-nowrap tabular-nums"
             :title="t('cityFlowTitle')"
           >
             <span class="text-slate-400">{{ t('cityFlowLabel') }}</span>
@@ -472,20 +472,21 @@ const timeMarkers = computed(() => {
         </div>
 
         <!-- Clickable Time Bookmarks -->
-        <div class="flex items-center justify-between text-[11px] font-mono text-slate-400 px-0.5">
+        <div class="flex items-center justify-between text-[9px] sm:text-[11px] font-mono text-slate-400 px-0.5">
           <button
-            v-for="mark in timeMarkers"
+            v-for="(mark, mIdx) in timeMarkers"
             :key="mark.slot"
             type="button"
             @click="jumpToTime(mark.slot)"
-            class="hover:text-emerald-300 transition cursor-pointer px-1 py-0.5 rounded"
-            :class="
+            class="hover:text-emerald-300 transition cursor-pointer px-0.5 sm:px-1 py-0.5 rounded"
+            :class="[
               slotIndex === mark.slot
                 ? 'text-emerald-400 font-bold bg-emerald-500/10'
                 : mark.isRush
                   ? 'text-amber-300/80'
-                  : ''
-            "
+                  : '',
+              mIdx % 2 === 1 && !mark.isRush && slotIndex !== mark.slot ? 'hidden sm:inline-block' : '',
+            ]"
           >
             {{ mark.label }}
           </button>
